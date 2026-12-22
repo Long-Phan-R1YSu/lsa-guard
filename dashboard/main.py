@@ -6,9 +6,9 @@ from datetime import datetime
 from math import ceil
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile
-from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget, QWidget
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QIcon
+from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget, QWidget
 
 import connection
 from backend import Backend, ROOT
@@ -20,6 +20,7 @@ from widgets import IconButton, button, label, layout, line
 
 
 APP_ICON = str(ROOT / "assets/lsa-guard.ico")
+REPOSITORY = "https://github.com/Long-Phan-R1YSu/lsa-guard"
 
 PAGES = {
     "overview": ("Overview", "/overview", 10),
@@ -124,16 +125,26 @@ class Dashboard(QMainWindow):
                 heading.setContentsMargins(11, 2, 0, 6)
                 self.groups.append(heading)
                 side.addWidget(heading)
-            if key == "settings":
-                side.addStretch()
-                side.addWidget(line())
-                side.addSpacing(5)
             action = button("", lambda checked=False, k=key: self.navigate(k), "nav")
             action.setCheckable(True)
             action.setToolTip(name)
             action.setAccessibleName(name)
             self.nav[key] = action
-            side.addWidget(action)
+            if key != "settings":
+                side.addWidget(action)
+
+        side.addStretch()
+        side.addWidget(line())
+        side.addSpacing(5)
+        self.footer = layout(None, True, gap=4)
+        self.footer.addWidget(self.nav["settings"])
+        self.github = button("", lambda: QDesktopServices.openUrl(QUrl(REPOSITORY)), "nav")
+        self.github.setProperty("compact", True)
+        self.github.setFixedSize(35, 35)
+        self.github.setToolTip("GitHub Repository")
+        self.github.setAccessibleName(self.github.toolTip())
+        self.footer.addWidget(self.github, 0, Qt.AlignmentFlag.AlignCenter)
+        side.addLayout(self.footer)
 
         body = QWidget()
         body.setObjectName("body")
@@ -233,6 +244,7 @@ class Dashboard(QMainWindow):
 
     def icons(self):
         set_mark(self.dot, "dot", self.status_color, 10)
+        set_icon(self.github, "github", "muted", 17)
         for key, page in self.pages.items():
             page.refresh_icons()
             set_icon(self.nav[key], key, "blue" if key == self.current else "muted", 17)
@@ -244,6 +256,7 @@ class Dashboard(QMainWindow):
         self.toggle.setToolTip(name)
         self.toggle.setAccessibleName(name)
         self.sidebar.setFixedWidth(58 if self.compact else 188)
+        self.footer.setDirection(QBoxLayout.Direction.TopToBottom if self.compact else QBoxLayout.Direction.LeftToRight)
         for widget in self.groups:
             widget.setVisible(not self.compact)
         for key, action in self.nav.items():
