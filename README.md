@@ -1,73 +1,68 @@
-# LSA Guard · Phase 08
+# LSA Guard
 
-Lightweight Windows monitoring for an isolated VMware lab.
+Công cụ giám sát an ninh Windows và phát hiện hành vi đánh cắp thông tin xác thực trong môi trường lab.
 
-## Install on the host
+LSA Guard thu thập, phân tích sự kiện bảo mật và đánh giá trạng thái bảo vệ của các máy Windows thông qua giao diện quản lý tập trung.
 
-1. Install 64-bit Python 3.14 and make sure `python` is on PATH.
-2. Extract `LSA-Guard-Phase08.zip` to a permanent, writable folder. Double-click
-   `Setup.cmd` to create a local virtual environment, install dependencies and
-   add Desktop and Start Menu shortcuts for the current user. Setup needs access
-   to the Python packages. Run it again after moving the folder.
-3. Launch **LSA Guard** from either shortcut or double-click `LSA Guard.pyw`.
-   On first use, open **Settings**, enter the host's lab address and subnet
-   (VMnet1 example `192.168.202.1:8000` and `192.168.202.0/24`), and enter a
-   unique random token using printable ASCII without spaces. Select **Remember
-   token for this Windows account** and **Save and connect**.
+## Tính năng
 
-Settings are stored in `%LOCALAPPDATA%\LSA Guard\dashboard.ini`. Remembered
-tokens use Windows DPAPI and are bound to the user and server address. With
-remembering disabled, re-enter the token each session. The launcher starts the
-local backend when configured, reuses a listening server and stops only its own
-backend on exit. A remote address works in client-only mode.
+- Giám sát tập trung nhiều máy Windows.
+- Thu thập sự kiện Security, System và Sysmon.
+- Phát hiện hành vi truy cập LSASS đáng ngờ.
+- Phát hiện dấu hiệu SAM Dumping và NTLM Relay.
+- Phân loại cảnh báo theo MITRE ATT&CK.
+- Đánh giá LSA Protection, Credential Guard và SMB Signing.
+- Theo dõi CPU, RAM và độ trễ truyền sự kiện của Agent.
+- Xuất báo cáo PDF và CSV.
+- Hỗ trợ giao diện sáng và tối.
 
-## Run on each Windows x64 VM
+## Kiến trúc
 
-1. Copy the complete **VM Agent** folder or extract `LSA-Guard-Agent.zip`.
-   Give each VM a unique hostname.
-2. Edit `agent.json` beside the executable. Set `server_ip`, numeric `port`
-   and `lab_cidr` to match the host. Keep the token out of this file.
-3. Run **Start Agent.cmd** from a Windows account with Security log read access.
-   Enter the same token at the hidden prompt. The agent saves it with DPAPI in
-   `%LOCALAPPDATA%\LSA Guard\agent.dpapi`. Leave the console open. Use Ctrl+C
-   to stop, or run `.\lsa-guard-agent.exe --set-token` to replace the saved token.
+| Thành phần | Công nghệ |
+|---|---|
+| Agent | Go |
+| Backend | Python, FastAPI |
+| Dashboard | PySide6 |
+| Cơ sở dữ liệu | SQLite |
+| Nguồn sự kiện | Windows Event Log, Sysmon |
 
-The agent still accepts `LSA_SERVER_IP`, `LSA_PORT`, `LSA_LAB_CIDR` and
-`LSA_TOKEN` environment overrides. Existing deployments can also run
-`.\.venv\Scripts\python.exe .\server\main.py` separately with those variables.
-Use the same token for that server and the dashboard.
+Windows Agent → Backend → Detection Engine → Database → Dashboard
 
-## Architecture and use
+## Khả năng phát hiện
 
-The Go agent subscribes to Security, System and optional Sysmon events using
-native Windows callbacks. It sends selected metadata, 30-second heartbeats
-with agent metrics, and read-only protection assessments every minute.
-FastAPI authenticates requests, restricts peers to the configured subnet and
-stores data in `server/lsa-guard.sqlite3`. The PySide6 dashboard uses the API.
+| Kỹ thuật | MITRE ATT&CK |
+|---|---|
+| LSASS Dumping | T1003.001 |
+| SAM Dumping | T1003.002 |
+| Dấu hiệu NTLM Relay | T1557.001 |
 
-- **Overview** and **Endpoints** show activity, connectivity and agent performance.
-- **Protection** shows current configuration, runtime evidence and recommendations.
-- **Live Events** filters the latest 300 events. **Detections** shows the latest
-  200 alerts. Select an alert for evidence. Edit `server/rules.json` and restart
-  the backend to tune LSASS, SAM and NTLM rules.
-- **Reports** exports filtered PDFs and CSVs over inclusive UTC dates.
-  Protection is the latest snapshot. Delivery latency includes retries from
-  enqueue to acknowledgment. Missing measurements show as Unknown.
+Các quy tắc phát hiện được cấu hình tại `server/rules.json`.
 
-## Limitations
+## Cài đặt
 
-- HTTP transports the shared token in clear text. Use only an isolated lab.
-  DPAPI protects saved tokens at rest. Setup changes no firewall or audit policies.
-- Missing permissions or unavailable logs limit coverage. Review the optional
-  `sysmon/lsa-guard.xml` profile manually. Hive metadata requires process command
-  telemetry. Raw command lines are excluded. Alerts are indicators for review.
-- Agents retry delivery with 256 queued events and batches of 16. Overflow and
-  unsent events at shutdown can be lost. SQLite has no automatic retention limit.
-  Keep databases, tokens, logs and exported reports private.
+### Máy chủ giám sát
 
-## Build from source
+Yêu cầu: Windows x64 và Python 3.14.
 
-With Go 1.24+ on Windows x64, run these commands from the repository root.
+1. Giải nén `LSA-Guard-Phase08.zip`.
+2. Chạy `Setup.cmd`.
+3. Khởi động LSA Guard từ Desktop hoặc Start Menu.
+4. Cấu hình địa chỉ Server, subnet và token xác thực trong Settings.
+
+Backend tự động khởi động khi ứng dụng được cấu hình.
+
+### Máy Windows cần giám sát
+
+1. Giải nén `LSA-Guard-Agent.zip`.
+2. Cấu hình địa chỉ Server, port và subnet trong `agent.json`.
+3. Chạy `Start Agent.cmd` với quyền đọc nhật ký sự kiện phù hợp.
+4. Nhập token xác thực tương ứng với Server.
+
+Cài đặt Sysmon và kiểm tra cấu hình tại `sysmon/lsa-guard.xml` để mở rộng khả năng thu thập sự kiện.
+
+## Build từ mã nguồn
+
+Yêu cầu: Python 3.14 và Go 1.24 trở lên.
 
 ```powershell
 .\Setup.cmd
@@ -75,5 +70,18 @@ go -C agent build -trimpath -ldflags="-s -w" -o ..\dist\lsa-guard-agent.exe .
 .\.venv\Scripts\python.exe .\tools\package.py
 ```
 
-The two ZIPs in `dist` use an explicit file list and exclude the virtual
-environment, local settings, databases and logs.
+Các gói triển khai được tạo trong thư mục `dist/`.
+
+## Bảo mật và giới hạn
+
+- Chỉ sử dụng trong môi trường lab cô lập và được cấp phép.
+- Kết nối HTTP chưa được mã hóa.
+- Token lưu trên máy được bảo vệ bằng Windows DPAPI.
+- Khả năng phát hiện phụ thuộc vào nguồn sự kiện, cấu hình audit và quyền của Agent.
+- Cảnh báo phản ánh hành vi đáng ngờ, không khẳng định hệ thống đã bị xâm nhập.
+- Sự kiện có thể bị mất khi hàng đợi đầy hoặc kết nối gián đoạn.
+- Không tự động ngăn chặn tấn công hoặc thay đổi cấu hình bảo mật.
+
+## Trạng thái dự án
+
+Các chức năng chính đã được triển khai. Dự án đang trong giai đoạn kiểm thử thực nghiệm và đánh giá hiệu năng trên VMware.
