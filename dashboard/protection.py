@@ -1,9 +1,12 @@
-from html import escape
+from math import ceil
+import re
 
-from PySide6.QtWidgets import QTextEdit, QWidget
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QTextOption
+from PySide6.QtWidgets import QFrame, QGridLayout, QScrollArea, QSizePolicy, QTextEdit, QWidget
 
-from style import C, set_mark
-from widgets import Table, label, layout, line, local, panel, stamp
+from style import C, set_mark, ui_font
+from widgets import Cells, Table, label, layout, line, local, panel, stamp
 
 
 def state(row, key):
@@ -21,23 +24,39 @@ def summary(row, key, configuration=None):
     return value.title()
 
 
+def freshness(row):
+    if not row["checks"] or not row["assessed_at"]:
+        return "Awaiting"
+    return "Stale" if row["stale"] or row["status"] == "offline" else "Current"
+
+
 def last_assessment(row):
-    if not row["assessed_at"]:
+    if freshness(row) == "Awaiting":
         return "Awaiting report"
-    if row["stale"] or row["status"] == "offline":
+    if freshness(row) == "Stale":
         return "Stale · " + local(row["assessed_at"]).strftime("%H:%M:%S")
     return stamp(row["assessed_at"])
 
 
 COLUMNS = [
     ("Endpoint", 0, "hostname"),
-    ("LSA", 111, lambda r: summary(r, "lsa_protection", "lsa_configuration")),
-    ("Credential Guard", 133, lambda r: summary(r, "credential_guard", "credential_guard_configuration")),
-    ("SMB client", 105, lambda r: summary(r, "smb_client_signing")),
-    ("SMB server", 105, lambda r: summary(r, "smb_server_signing")),
-    ("Sysmon", 100, lambda r: summary(r, "sysmon")),
-    ("Last assessment", 150, last_assessment),
+    ("LSA", 107, lambda r: summary(r, "lsa_protection", "lsa_configuration")),
+    ("Credential Guard", 134, lambda r: summary(r, "credential_guard", "credential_guard_configuration")),
+    ("SMB client", 96, lambda r: summary(r, "smb_client_signing")),
+    ("SMB server", 96, lambda r: summary(r, "smb_server_signing")),
+    ("Sysmon", 94, lambda r: summary(r, "sysmon")),
+    ("Last assessment", 137, last_assessment),
 ]
+
+COMPONENTS = (
+    ("lsa_configuration", "LSA configuration"),
+    ("lsa_protection", "LSA runtime"),
+    ("credential_guard_configuration", "Credential Guard config"),
+    ("credential_guard", "Credential Guard runtime"),
+    ("smb_client_signing", "SMB client signing"),
+    ("smb_server_signing", "SMB server signing"),
+    ("sysmon", "Sysmon"),
+)
 
 
 def recommendations(row):
@@ -71,88 +90,252 @@ def recommendations(row):
         yield "Check the Sysmon service, Operational channel and agent permissions."
 
 
-def details_html(row):
-    advice = list(recommendations(row))
-    html = f'<b style="color:{C["text"]}">Recommendations</b>'
-    if advice:
-        html += "<ul>" + "".join(f"<li>{escape(text)}</li>" for text in advice) + "</ul>"
-    else:
-        html += "<p>No changes suggested by these checks.</p>"
-    if not row["checks"]:
-        return html
+class FleetTable(Table):
+    def __init__(self, selected):
+        badges = [c[0] for c in COLUMNS[1:-1]]
+        super().__init__(COLUMNS, selected, "protection", badges, min_flex=100)
+        self.history = Cells(self.view, badges + ["Last assessment"])
+        self.compact = None
+        self.view.horizontalScrollBar().rangeChanged.connect(self.fit_height)
+        self.fit_height()
 
-    html += '<p><b>Supporting evidence</b></p><table width="100%" cellpadding="5">'
-    for key, name in (
-        ("lsa_configuration", "LSA configuration"),
-        ("lsa_protection", "LSA runtime"),
-        ("credential_guard_configuration", "Credential Guard config"),
-        ("credential_guard", "Credential Guard runtime"),
-        ("smb_client_signing", "SMB client signing"),
-        ("smb_server_signing", "SMB server signing"),
-        ("sysmon", "Sysmon"),
-    ):
-        status = summary(row, key)
-        color = {"Active": "green", "Configured": "blue", "Disabled": "amber",
-                 "Optional": "amber", "Required": "green"}.get(status, "muted")
-        evidence = escape(row["checks"][key]["evidence"])
-        html += (f'<tr><td width="180">{name}</td><td width="94" style="color:{C[color]}">'
-                 f'{status}</td><td style="color:{C["muted"]}">{evidence}</td></tr>')
-    return html + "</table>"
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Resize:
+            # Share spare width across all seven columns. The hostname takes the remainder.
+            compact = obj.width() < 800
+            if compact != self.compact:
+                self.compact = compact
+                self.view.setStyleSheet("""
+                    QTableView { font-size: 12px; }
+                    QHeaderView::section { font-size: 12px; padding-right: 1px; }
+                """ if compact else "")
+            widths = (99, 116, 89, 89, 87, 123) if compact else [c[1] for c in COLUMNS[1:]]
+            self.min_flex = 94 if compact else 128
+            extra = max(0, obj.width() - self.min_flex - sum(widths))
+            shares = (0, 0, 0, 0, 0, 0) if compact else (12, 14, 11, 11, 10, 16)
+            for i, (width, share) in enumerate(zip(widths, shares), 1):
+                self.view.setColumnWidth(i, width + extra * share // 100)
+        result = super().eventFilter(obj, event)
+        if event.type() in (QEvent.Type.MouseMove, QEvent.Type.Leave):
+            self.history.hover = self.cells.hover
+        return result
+
+    def fit_height(self):
+        rows = min(4, self.model.rowCount())
+        height = rows * self.view.verticalHeader().defaultSectionSize() if rows else 130
+        bar = self.view.horizontalScrollBar()
+        self.setFixedHeight(self.view.horizontalHeader().height() + height +
+                            (bar.sizeHint().height() if bar.maximum() else 0))
+
+    def display(self, rows):
+        for i, row in enumerate(self.model.items):
+            if freshness(row) == "Stale":
+                self.view.setItemDelegateForRow(i, None)
+        self.show_rows(rows, "No endpoints registered", "Start an agent to receive protection assessments.")
+        # The historical delegate mutes check values and highlights only the stale timestamp.
+        self.history.colors = {}
+        for i, row in enumerate(rows):
+            if freshness(row) == "Stale":
+                self.history.colors[last_assessment(row)] = "amber"
+                self.view.setItemDelegateForRow(i, self.history)
+        self.fit_height()
+
+
+class Evidence(QTextEdit):
+    """Selectable, plain-text evidence that grows with wrapped paths and provider output."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("protectionDetails")
+        self.setReadOnly(True)
+        self.setFont(ui_font(technical=True))
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.document().setDocumentMargin(0)
+        self.document().documentLayout().documentSizeChanged.connect(
+            lambda size: self.setFixedHeight(ceil(size.height()) + 2))
+        self.setFixedHeight(self.fontMetrics().height() + 2)
+
+    def display(self, text):
+        # Allow wrapping at registry and property boundaries without changing copied evidence.
+        wrapped = re.sub(r"(?<=[\\.])(?=[A-Za-z_])", "\u200b", text)
+        if wrapped != self.toPlainText():
+            self.setPlainText(wrapped)
+
+    def createMimeDataFromSelection(self):
+        data = super().createMimeDataFromSelection()
+        data.setText(data.text().replace("\u200b", ""))
+        data.removeFormat("text/html")
+        return data
+
+
+class Component(QFrame):
+    def __init__(self, key, name):
+        super().__init__()
+        self.key = key
+        inline = key == "sysmon"
+        box = layout(self, inline, (15, 11, 15, 11), 14 if inline else 6)
+        heading = layout(None, True, gap=6)
+        heading.addWidget(label(name, "label"))
+        if inline:
+            heading.addSpacing(5)
+        else:
+            heading.addStretch()
+        self.dot, self.status = label(), label("", "small")
+        heading.addWidget(self.dot)
+        heading.addWidget(self.status)
+        box.addLayout(heading)
+        self.evidence = Evidence()
+        box.addWidget(self.evidence, 1 if inline else 0)
+        if not inline:
+            box.addStretch()
+
+    def display(self, row, current):
+        value = summary(row, self.key)
+        tone = Cells.colors.get(value, "muted") if current else "muted"
+        set_mark(self.dot, "dot", tone, 8)
+        self.status.setText(value)
+        self.status.setStyleSheet(f"color: {C[tone]}")
+        self.evidence.setStyleSheet(f"color: {C['muted']}")
+        self.evidence.display(row["checks"][self.key]["evidence"])
 
 
 class Protection(QWidget):
     def __init__(self):
         super().__init__()
         self.selected = None
-        outer = layout(self, gap=14)
-        self.fleet = panel()
-        self.fleet.setMaximumHeight(253)
-        self.fleet.setMinimumHeight(116)
-        outer.addWidget(self.fleet, 2)
-        box = layout(self.fleet, margins=(1, 6, 1, 6), gap=0)
-        self.table = Table(COLUMNS, self.select, "protection", badges=[c[0] for c in COLUMNS[1:-1]], min_flex=126)
-        box.addWidget(self.table)
+        self.columns = 0
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        layout(self).addWidget(self.scroll)
+        content = QWidget()
+        self.scroll.setWidget(content)
+        self.scroll.viewport().setAutoFillBackground(False)
+        content.setAutoFillBackground(False)
+        outer = layout(content, gap=14)
+
+        fleet = panel()
+        outer.addWidget(fleet)
+        box = layout(fleet, margins=(1, 0, 1, 6), gap=0)
+        metrics = layout(None, True, (15, 11, 15, 11), 14)
+        self.metrics = {}
+        for name, tip in (
+            ("Endpoints", "All registered endpoints"),
+            ("Current", "Online endpoints with a current assessment"),
+            ("Stale", "Last report is stale or the endpoint is offline"),
+            ("Awaiting", "Endpoints without an assessment"),
+            ("Needs review", "Current assessments with recommendations"),
+        ):
+            if self.metrics:
+                divider = line(True)
+                divider.setFixedHeight(18)
+                metrics.addWidget(divider)
+            group = layout(None, True, gap=7)
+            mark, title, value = label(), label(name, "muted"), label("—", "section")
+            for item in (mark, title, value):
+                item.setToolTip(tip)
+                group.addWidget(item)
+            group.addStretch()
+            metrics.addLayout(group, 1)
+            self.metrics[name] = mark, value
+        box.addLayout(metrics)
+        self.table = FleetTable(self.select)
         self.table.view.selectionModel().currentRowChanged.connect(self.row_changed)
+        box.addWidget(self.table)
+
         self.detail = panel()
-        outer.addWidget(self.detail, 3)
-        box = layout(self.detail, margins=(18, 14, 18, 14), gap=12)
-        header = layout(None, True, gap=9)
-        self.mark = label()
+        outer.addWidget(self.detail)
+        box = layout(self.detail, gap=0)
+        header = layout(None, True, (15, 12, 15, 12), 8)
+        self.mark, self.host = label(), label("", "section")
+        self.host.setWordWrap(True)
+        self.connection = label("", "small")
+        self.age, self.when = label("", "label"), label("", "small")
         header.addWidget(self.mark)
-        self.host = label("", "section")
-        self.when = label("", "small")
-        header.addWidget(self.host, 1)
+        header.addWidget(self.host)
+        header.addWidget(self.connection)
+        header.addStretch()
+        header.addWidget(self.age)
         header.addWidget(self.when)
         box.addLayout(header)
-        box.addWidget(line())
-        self.text = QTextEdit()
-        self.text.setObjectName("protectionDetails")
-        self.text.setReadOnly(True)
-        box.addWidget(self.text)
+        self.checks = QWidget()
+        box.addWidget(self.checks)
+        self.grid = QGridLayout(self.checks)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(0)
+        self.components = [Component(*item) for item in COMPONENTS]
+
+        self.advice = panel()
+        outer.addWidget(self.advice)
+        self.notes = layout(self.advice, margins=(15, 11, 15, 4), gap=0)
+        heading = layout(None, True, (0, 0, 0, 9), 8)
+        heading.addWidget(label("Recommendations", "section"))
+        self.count = label("", "small")
+        heading.addWidget(self.count)
+        heading.addStretch()
+        self.notes.addLayout(heading)
+        self.entries = []
         self.detail.hide()
-        outer.addStretch(0)
+        self.advice.hide()
+        outer.addStretch()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        columns = 3 if event.size().width() >= 980 else 2
+        if self.columns == columns:
+            return
+        self.columns = columns
+        # Keep configuration and runtime paired, vertically in wide windows and side by side in narrow ones.
+        order = (0, 2, 4, 1, 3, 5) if columns == 3 else range(6)
+        for i, key in enumerate(order):
+            self.grid.addWidget(self.components[key], i // columns, i % columns)
+        self.grid.addWidget(self.components[-1], 6 // columns, 0, 1, columns)
+        for i in range(3):
+            self.grid.setColumnStretch(i, int(i < columns))
+        self.grid_lines()
+
+    def grid_lines(self):
+        for i, item in enumerate(self.components):
+            right = i != 6 and (i < 4 if self.columns == 3 else i % 2 == 0)
+            item.setObjectName("component")
+            item.setStyleSheet(f"#component {{border-top: 1px solid {C['line']};"
+                               f"border-right: {int(right)}px solid {C['line']};}}")
 
     def refresh_icons(self):
-        set_mark(self.mark, "endpoints", size=17)
+        set_mark(self.mark, "endpoints", size=16)
+        for (mark, _), (glyph, tone) in zip(self.metrics.values(), (
+            ("endpoints", "muted"), ("dot", "green"), ("dot", "amber"),
+            ("dot", "subtle"), ("detections", "muted"),
+        )):
+            set_mark(mark, glyph, tone, 9 if glyph == "dot" else 15)
+        self.grid_lines()
         if self.selected:
-            self.text.setHtml(details_html(self.selected))
+            self.render_selection()
 
     def display(self, rows):
-        if not rows:
-            self.fleet.setMaximumHeight(253)
-            self.selected = None
-            self.detail.hide()
-            self.text.clear()
-            self.table.show_rows([], "No endpoints registered", "Start an agent to receive protection assessments.")
+        if rows and self.table.model.items == rows:
             return
-        if self.table.model.items == rows:
-            return
+        results = rows or []
+        counts = {"Endpoints": len(results), "Current": 0, "Stale": 0, "Awaiting": 0, "Needs review": 0}
+        for row in results:
+            age = freshness(row)
+            counts[age] += 1
+            if age == "Current" and any(recommendations(row)):
+                counts["Needs review"] += 1
+        for name, (_, value) in self.metrics.items():
+            value.setText(f"{counts[name]:,}" if rows is not None else "—")
         hostname = self.selected["hostname"] if self.selected else None
+        self.table.display(results)
+        self.detail.setVisible(bool(rows))
+        self.advice.setVisible(bool(rows))
+        if not rows:
+            self.selected = None
+            return
         index = next((i for i, row in enumerate(rows) if row["hostname"] == hostname), 0)
-        height = self.table.view.verticalHeader().defaultSectionSize()
-        self.fleet.setMaximumHeight(max(116, min(253, 64 + len(rows) * height)))
-        self.table.show_rows(rows, "", "")
-        self.detail.show()
         self.table.view.selectRow(index)
         self.select(rows[index])
 
@@ -163,15 +346,42 @@ class Protection(QWidget):
     def select(self, row):
         if self.selected == row:
             return
-        scroll = self.text.verticalScrollBar()
-        position = scroll.value() if self.selected and row["hostname"] == self.selected["hostname"] else 0
+        if not self.selected or self.selected["hostname"] != row["hostname"]:
+            self.scroll.verticalScrollBar().setValue(0)
         self.selected = row
+        self.render_selection()
+
+    def render_selection(self):
+        row = self.selected
+        age = freshness(row)
+        tone = {"Current": "green", "Stale": "amber", "Awaiting": "muted"}[age]
         self.host.setText(row["hostname"])
-        when = ("Assessed " + local(row["assessed_at"]).strftime("%d %b %Y  %H:%M:%S")
-                if row["assessed_at"] else "No assessment received")
-        status = row["status"].title()
-        if row["stale"]:
-            status += "  ·  Stale"
-        self.when.setText(f"{status}   ·   {when}")
-        self.text.setHtml(details_html(row))
-        scroll.setValue(position)
+        self.connection.setText(row["status"].title())
+        self.age.setText("Awaiting report" if age == "Awaiting" else age + " assessment")
+        self.age.setStyleSheet(f"color: {C[tone]}")
+        self.when.setText(local(row["assessed_at"]).strftime("·   %d %b %Y  %H:%M:%S") if row["assessed_at"] else "")
+        self.checks.setVisible(bool(row["checks"]))
+        if row["checks"]:
+            for item in self.components:
+                item.display(row, age == "Current")
+        advice = list(recommendations(row))
+        self.count.setText(str(len(advice)))
+        for i, text in enumerate(advice or ["No changes suggested by these checks."]):
+            if i == len(self.entries):
+                entry = QWidget()
+                box = layout(entry, gap=0)
+                box.addWidget(line())
+                body = layout(None, True, (0, 9, 0, 9), 9)
+                mark, message = label(), label()
+                message.setWordWrap(True)
+                message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                body.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
+                body.addWidget(message, 1)
+                box.addLayout(body)
+                self.notes.addWidget(entry)
+                self.entries.append((entry, mark, message))
+            entry, mark, message = self.entries[i]
+            set_mark(mark, "arrow" if advice else "check", "subtle" if advice else "green", 15)
+            message.setText(text)
+        for i, (entry, _, _) in enumerate(self.entries):
+            entry.setVisible(i < max(1, len(advice)))

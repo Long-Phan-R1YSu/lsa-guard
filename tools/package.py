@@ -8,6 +8,8 @@ dist = root / "dist"
 host = [
     "LSA Guard.pyw", "Setup.cmd", "README.md", "tools/shortcuts.py",
     "assets/lsa-guard.ico", "sysmon/lsa-guard.xml",
+    "assets/fonts/inter/Inter.ttf", "assets/fonts/inter/OFL.txt",
+    "assets/fonts/jetbrainsmono/JetBrainsMono.ttf", "assets/fonts/jetbrainsmono/OFL.txt",
     "server/main.py", "server/activity.py", "server/database.py", "server/detection.py",
     "server/reports.py", "server/requirements.txt", "server/rules.json",
     "dashboard/main.py", "dashboard/backend.py", "dashboard/connection.py", "dashboard/pages.py",

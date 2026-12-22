@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QPushButton, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget,
 )
 
-from style import C, icon, set_mark
+from style import C, icon, set_mark, ui_font
 
 
 def layout(parent, horizontal=False, margins=(0, 0, 0, 0), gap=12):
@@ -188,8 +188,7 @@ class Cells(QStyledItemDelegate):
         super().__init__(view)
         self.badges = badges
         self.hover = -1
-        self.mono = QFont(["Cascadia Mono", "Consolas"])
-        self.mono.setPixelSize(12)
+        self.mono = ui_font(technical=True)
 
     def paint(self, painter, option, index):
         painter.save()
@@ -207,7 +206,6 @@ class Cells(QStyledItemDelegate):
         tone = "text"
         if name in self.badges:
             tone = self.colors.get(text, "subtle")
-            font.setPixelSize(12)
             font.setWeight(QFont.Weight.Medium)
             painter.setFont(font)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -230,9 +228,13 @@ class Cells(QStyledItemDelegate):
             icon(glyph, color, 14).paint(painter, rect.x(), rect.center().y() - 7, 14, 14)
             rect.adjust(21, 0, 0, 0)
             tone = "muted"
-        elif name in ("Event ID", "MITRE ATT&CK"):
+        elif name in ("Event ID", "MITRE ATT&CK", "IP address"):
             font = self.mono
-            tone = "muted" if name == "Event ID" else "blue"
+            tone = {"Event ID": "muted", "MITRE ATT&CK": "blue"}.get(name, "text")
+            if name == "IP address":
+                font = QFont(self.mono)
+                font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, -0.15)
+                rect.setRight(option.rect.right())
         elif name in ("Time", "Last seen", "Last heartbeat", "Last assessment"):
             font.setPixelSize(12)
             tone = "muted"
@@ -364,7 +366,8 @@ class Volume(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QColor(C["subtle"]))
         font = p.font()
-        font.setPixelSize(11)
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.Medium)
         p.setFont(font)
         if not self.values:
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Waiting for activity data")

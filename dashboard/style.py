@@ -1,7 +1,8 @@
 from functools import lru_cache
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
@@ -81,14 +82,35 @@ def set_mark(label, name, color="muted", size=16):
     label.setPixmap(icon(name, color, size).pixmap(QSize(size, size), label.devicePixelRatioF()))
 
 
+@lru_cache(maxsize=1)
+def load_fonts():
+    folder = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+    for path in ("inter/Inter.ttf", "jetbrainsmono/JetBrainsMono.ttf"):
+        QFontDatabase.addApplicationFont(str(folder / path))
+
+
+def ui_font(technical=False):
+    families = ["JetBrains Mono", "Consolas"] if technical else ["Inter", "Segoe UI Variable Text", "Segoe UI"]
+    font = QFont(families)
+    font.setPixelSize(12 if technical else 13)
+    font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
+    return font
+
+
+def style_evidence(editor):
+    editor.document().setDefaultStyleSheet("""
+        .heading, b { font-size: 14px; font-weight: 600; }
+        .technical { font-family: 'JetBrains Mono', Consolas; font-size: 12px; }
+    """)
+
+
 def apply_theme(theme):
     icon.cache_clear()
     C.update(LIGHT if theme == "Light" else DARK)
     C["white"] = "#ffffff"
     app = QApplication.instance()
-    font = QFont(["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"])
-    font.setPixelSize(13)
-    app.setFont(font)
+    load_fonts()
+    app.setFont(ui_font())
     palette = QPalette()
     for role, key in (("Window", "bg"), ("WindowText", "text"), ("Base", "panel"),
                       ("Text", "text"), ("Button", "panel"), ("ButtonText", "text"),
@@ -104,14 +126,14 @@ def apply_theme(theme):
     #titlebar { background: %(nav)s; border-bottom: 1px solid %(line)s; }
     #panel { background: %(panel)s; border: 1px solid %(line)s; border-radius: 8px; }
     #rule { background: %(line)s; border: none; }
-    #brand { font-size: 15px; font-weight: 650; }
-    #title { font-size: 24px; font-weight: 620; }
-    #section { font-size: 15px; font-weight: 600; }
+    #brand { font-size: 15px; font-weight: 600; }
+    #title { font-size: 26px; font-weight: 700; }
+    #section { font-size: 14px; font-weight: 600; }
     #metric { font-size: 29px; font-weight: 600; }
     #label { font-weight: 500; }
     #muted { color: %(muted)s; }
-    #small { color: %(subtle)s; font-size: 12px; }
-    #group { color: %(subtle)s; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+    #small { color: %(subtle)s; font-size: 12px; font-weight: 500; }
+    #group { color: %(subtle)s; font-size: 12px; font-weight: 600; letter-spacing: 0.6px; }
     #error { color: %(red)s; }
     #ok { color: %(green)s; }
     #notice { background: %(panel)s; border-radius: 6px; }
@@ -156,10 +178,11 @@ def apply_theme(theme):
     QCheckBox::indicator:unchecked:hover { border-color: %(blue)s; }
     QCheckBox::indicator:checked { border: 1px solid %(button)s; border-radius: 4px; background: %(button)s; }
     QCheckBox::indicator:checked:hover { background: %(pressed)s; }
+    QAbstractItemView, QToolTip { font-family: 'Inter'; font-size: 13px; }
     QTableView { background: %(panel)s; border: none; outline: none; gridline-color: transparent; }
     QTableView::item { border: none; }
     QHeaderView, QHeaderView::section { background: %(field)s; border: none; }
-    QHeaderView::section { color: %(muted)s; font-size: 12px; font-weight: 500;
+    QHeaderView::section { color: %(muted)s; font-size: 13px; font-weight: 500; letter-spacing: -0.2px;
         padding: 0 7px 0 15px; border-bottom: 1px solid %(line)s; border-top: 1px solid %(line)s; }
     QTextEdit { background: %(panel)s; border: 1px solid %(line)s; border-radius: 7px; padding: 12px; }
     QTextEdit#protectionDetails { border: none; padding: 0; }

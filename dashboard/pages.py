@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QDialog, QLineEdit, QSizePolicy, QTextEdit, QWidget,
 )
 
-from style import C, icon, set_icon, set_mark
+from style import C, icon, set_icon, set_mark, style_evidence, ui_font
 from widgets import (
     ALERTS, ENDPOINTS, EVENTS, Check, Combo, Table, Volume, activity, button, channel, label,
     layout, line, local, measurement, panel,
@@ -235,8 +235,10 @@ class Settings(QWidget):
         box.addLayout(header)
         box.addWidget(line())
         self.server = QLineEdit(server)
+        self.server.setFont(ui_font(technical=True))
         self.server.setPlaceholderText("192.168.202.1:8000")
         self.lab = QLineEdit(lab)
+        self.lab.setFont(ui_font(technical=True))
         self.lab.setPlaceholderText("192.168.202.0/24")
         self.token = QLineEdit(token)
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
@@ -302,13 +304,14 @@ def table_html(pairs):
     for key, value in pairs:
         if value is not None:
             cells.append(f'<tr><td width="166" style="color:{C["muted"]}">{escape(key)}</td>'
-                         f'<td>{escape(str(value))}</td></tr>')
+                         f'<td class="technical">{escape(str(value))}</td></tr>')
     return '<table width="100%" cellpadding="4">' + "".join(cells) + "</table>"
 
 
 def event_html(row):
     when = local(row["timestamp"]).strftime("%d %b %Y  %H:%M:%S.%f")
-    return (f'<h3 style="color:{C["blue"]}">{row["event_id"]} &nbsp; {escape(activity(row))}</h3>'
+    return (f'<p class="heading" style="color:{C["blue"]}"><span class="technical">{row["event_id"]}</span>'
+            f' &nbsp; {escape(activity(row))}</p>'
             + table_html([("Time", when), ("Endpoint", row["hostname"]), ("Record ID", row["record_id"]),
                           ("Provider", row["provider"]), ("Channel", row["channel"]), *row["fields"].items()]))
 
@@ -324,6 +327,7 @@ class Details(QDialog):
         box = layout(self, margins=(22, 18, 22, 18))
         box.addWidget(label(title, "section"))
         self.text = QTextEdit()
+        style_evidence(self.text)
         self.text.setReadOnly(True)
         self.text.setPlainText("Loading evidence…")
         box.addWidget(self.text, 1)
@@ -361,7 +365,8 @@ class Details(QDialog):
             category = row.get("category", "LSASS")
             target_label = {"NTLM": "Destination", "SAM": "Registry hive"}.get(category, "Target")
             tone = C[{"High": "red", "Medium": "amber", "Low": "blue"}[row["severity"]]]
-            html = (f'<h3 style="color:{tone}">{row["severity"]} severity &nbsp; · &nbsp; #{row["id"]}</h3>'
+            html = (f'<p class="heading" style="color:{tone}">{row["severity"]} severity &nbsp; · &nbsp; '
+                    f'<span class="technical">#{row["id"]}</span></p>'
                     f'<p>{escape(row["reason"])}</p>')
             html += table_html([
                 ("Category", category), ("Endpoint", row["hostname"]),
@@ -372,7 +377,7 @@ class Details(QDialog):
                 (target_label, row["target_process"]), ("Granted access", row["granted_access"] or None),
                 ("MITRE ATT&CK", row["mitre_id"] or "—"), ("Rule", row["rule"]),
             ])
-            html += f'<h2>Evidence ({len(row["evidence"])})</h2>'
+            html += f'<p class="heading">Evidence ({len(row["evidence"])})</p>'
             self.summary = html
             self.evidence = row["evidence"]
             self.evidence_page(0)

@@ -13,7 +13,7 @@ from backend import Backend, ROOT
 from pages import Details, Overview, Records, Settings
 from protection import Protection
 from report_page import Reports
-from style import apply_theme, icon, set_icon, set_mark
+from style import apply_theme, icon, set_icon, set_mark, ui_font
 from widgets import button, label, layout, line
 
 
@@ -74,6 +74,7 @@ class Dashboard(QMainWindow):
         bar.addWidget(self.toggle)
         bar.addStretch()
         self.address = label("", "small")
+        self.address.setFont(ui_font(technical=True))
         self.dot = label()
         self.status = label("Not connected", "small")
         bar.addWidget(self.address)
