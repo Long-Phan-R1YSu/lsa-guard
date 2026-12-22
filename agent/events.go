@@ -4,9 +4,12 @@ import (
 	"encoding/xml"
 	"log"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -16,6 +19,7 @@ const (
 )
 
 type event struct {
+	queued    time.Time
 	Timestamp time.Time         `json:"timestamp"`
 	RecordID  uint64            `json:"record_id"`
 	EventID   uint16            `json:"event_id"`
@@ -62,7 +66,11 @@ func parseEvent(raw string) (event, error) {
 	}
 	sys := doc.System
 	fields := make(map[string]string)
+	var command string
 	for _, data := range doc.Data {
+		if (sys.EventID == 1 || sys.EventID == 4688) && data.Name == "CommandLine" {
+			command = data.Value
+		}
 		if slices.Contains(eventFields[sys.EventID], data.Name) {
 			value := strings.TrimSpace(data.Value)
 			if value != "" && value != "-" {
@@ -73,10 +81,40 @@ func parseEvent(raw string) (event, error) {
 			}
 		}
 	}
+	if command != "" {
+		hiveMetadata(fields, command)
+	}
 	return event{
 		Timestamp: sys.TimeCreated.SystemTime.UTC(), RecordID: sys.EventRecordID,
 		EventID: sys.EventID, Provider: sys.Provider.Name, Channel: sys.Channel, Fields: fields,
 	}, nil
+}
+
+// Retain only fixed labels from local process telemetry, never arguments or output paths.
+func hiveMetadata(fields map[string]string, command string) {
+	image := fields["Image"]
+	if image == "" {
+		image = fields["NewProcessName"]
+	}
+	if !strings.EqualFold(filepath.Base(image), "reg.exe") {
+		return
+	}
+	args, err := windows.DecomposeCommandLine(command)
+	if err != nil || len(args) < 4 {
+		return
+	}
+	operation := strings.ToLower(args[1])
+	if operation != "save" && operation != "export" {
+		return
+	}
+	key := strings.SplitN(strings.ToUpper(args[2]), `\`, 3)
+	if len(key) < 2 || (key[0] != "HKLM" && key[0] != "HKEY_LOCAL_MACHINE") {
+		return
+	}
+	switch key[1] {
+	case "SAM", "SYSTEM", "SECURITY":
+		fields["HiveName"], fields["HiveOperation"] = key[1], operation
+	}
 }
 
 func sendEvents(server, token, hostname string, queue <-chan event) {
@@ -103,6 +141,7 @@ func sendEvents(server, token, hostname string, queue <-chan event) {
 		for retry := 2 * time.Second; ; retry = min(2*retry, 30*time.Second) {
 			err := post(server+"/events", token, batch)
 			if err == nil {
+				recordDelivery(batch.Events)
 				batches++
 				uploaded += uint64(len(batch.Events))
 				if time.Since(lastUpload) >= 15*time.Second || retry > 2*time.Second {
@@ -114,6 +153,7 @@ func sendEvents(server, token, hostname string, queue <-chan event) {
 			switch err {
 			case responseError(http.StatusBadRequest), responseError(http.StatusRequestEntityTooLarge), responseError(http.StatusUnprocessableEntity):
 				dropped += uint64(len(batch.Events))
+				drops.Add(uint64(len(batch.Events)))
 				log.Printf("events dropped size=%d upload_drops=%d reason=%v", len(batch.Events), dropped, err)
 			default:
 				log.Printf("event upload failed (%v), retrying in %s", err, retry)

@@ -83,6 +83,7 @@ func (s subscription) watch(queue chan<- event) {
 		}
 		if err != nil {
 			dropped++
+			drops.Add(1)
 			if time.Since(lastDrop) >= 15*time.Second {
 				log.Printf("event dropped channel=%s received=%d dropped=%d reason=%v", s.channel, received, dropped, err)
 				lastDrop = time.Now()
@@ -121,6 +122,7 @@ func (s subscription) enqueue(queue chan<- event, ev event) error {
 		return errors.New("missing or invalid event metadata")
 	}
 	ev.Channel, ev.Provider = s.channel, s.provider
+	ev.queued = time.Now()
 	select {
 	case queue <- ev:
 		return nil

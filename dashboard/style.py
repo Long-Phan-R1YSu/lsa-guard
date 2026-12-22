@@ -19,6 +19,7 @@ PATHS = {
     "overview": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "endpoints": "M4 4h16q1 0 1 1v11H3V5q0-1 1-1 M12 16v4 M8 20h8",
     "protection": "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-6",
+    "reports": "M5 2h9l5 5v15H5z M14 2v6h5 M9 17v-3 M12 17v-6 M15 17v-4",
     "live": "M2 12h5l3-9 4 18 3-9h5",
     "detections": "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M12 8v5 M12 16h.01",
     "settings": "M4 7h6 M14 7h6 M4 17h11 M19 17h1 M10 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
@@ -84,13 +85,13 @@ def apply_theme(theme):
     #small { color: %(subtle)s; font-size: 12px; }
     #error { color: %(red)s; font-size: 13px; }
     #ok { color: %(green)s; font-size: 13px; }
-    QPushButton, QLineEdit, QComboBox { background: %(field)s; border-radius: 7px;
+    QPushButton, QLineEdit, QComboBox, QDateEdit { background: %(field)s; border-radius: 7px;
         border: 1px solid %(line)s; min-height: 34px; padding: 0 11px; }
     QPushButton { font-weight: 500; background: %(panel)s; }
     QPushButton:hover, QComboBox:hover { background: %(hover)s; }
     QPushButton:pressed, QPushButton:checked { background: %(active)s; color: %(blue)s; }
     QPushButton:disabled { color: %(subtle)s; }
-    QPushButton:focus, QLineEdit:focus, QComboBox:focus { border-color: %(blue)s; }
+    QPushButton:focus, QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border-color: %(blue)s; }
     QPushButton#nav { text-align: left; background: transparent; border: none;
         color: %(muted)s; min-height: 42px; border-radius: 8px; padding: 0 12px; }
     QPushButton#nav:hover { background: %(hover)s; color: %(text)s; }

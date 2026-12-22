@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 from style import C, icon, set_icon
 from widgets import (
     ALERTS, ENDPOINTS, EVENTS, Combo, Table, Volume, activity, button, channel, label,
-    layout, line, local, panel,
+    layout, line, local, measurement, panel,
 )
 
 
@@ -112,6 +112,10 @@ class Records(QWidget):
         self.host.setMaximumWidth(170)
         self.host.setMinimumWidth(145)
         toolbar.addWidget(self.host)
+        self.category = Combo(["All categories", "LSASS", "SAM", "NTLM"])
+        self.category.setVisible(kind == "detections")
+        self.category.setMinimumWidth(145)
+        toolbar.addWidget(self.category)
         self.choice = Combo(choices)
         self.choice.setMinimumWidth(146)
         toolbar.addWidget(self.choice)
@@ -130,6 +134,7 @@ class Records(QWidget):
         box.addLayout(footer)
         self.search.textChanged.connect(self.filter)
         self.choice.currentIndexChanged.connect(self.filter)
+        self.category.currentIndexChanged.connect(self.filter)
         self.host.currentIndexChanged.connect(self.filter)
 
     def refresh_icons(self):
@@ -168,6 +173,8 @@ class Records(QWidget):
         for row, text in zip(self.rows, self.terms):
             if term not in text or (self.host.currentIndex() > 0 and self.host.currentText() != row["hostname"]):
                 continue
+            if self.category.currentIndex() and self.category.currentText() != row.get("category", "LSASS"):
+                continue
             if self.choice.currentIndex():
                 value = channel(row) if self.kind == "live" else row.get("severity", row.get("status"))
                 if value.casefold() != choice.casefold():
@@ -182,7 +189,7 @@ class Records(QWidget):
 
 
 class Settings(QWidget):
-    def __init__(self, server, token, theme, remember, apply):
+    def __init__(self, server, token, theme, remember, apply, lab):
         super().__init__()
         frame = panel()
         frame.setMaximumWidth(690)
@@ -192,19 +199,25 @@ class Settings(QWidget):
         outer.addStretch()
         box = layout(frame, margins=(24, 20, 24, 22), gap=12)
         box.addWidget(label("Server connection", "section"))
-        box.addWidget(label("Use the private IPv4 address and port of your LSA Guard server.", "muted"))
+        box.addWidget(label("Use the host's lab IP, port and shared agent token.", "muted"))
         self.server = QLineEdit(server)
         self.server.setPlaceholderText("192.168.202.1:8000")
+        self.lab = QLineEdit(lab)
+        self.lab.setPlaceholderText("192.168.202.0/24")
         self.token = QLineEdit(token)
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
         self.token.setPlaceholderText("Enter the server token")
         self.eye = self.token.addAction(icon("eye"), QLineEdit.ActionPosition.TrailingPosition)
         self.eye.triggered.connect(self.toggle_token)
-        for text, widget in (("Server address", self.server), ("Authentication token", self.token)):
+        network = layout(None, True)
+        for text, widget in (("Server address", self.server), ("Lab subnet (CIDR)", self.lab)):
             group = layout(None, gap=6)
             group.addWidget(label(text, "label"))
             group.addWidget(widget)
-            box.addLayout(group)
+            network.addLayout(group, 1)
+        box.addLayout(network)
+        box.addWidget(label("Authentication token", "label"))
+        box.addWidget(self.token)
         self.remember = QCheckBox("Remember token for this Windows account")
         self.remember.setChecked(remember)
         box.addWidget(self.remember)
@@ -304,15 +317,18 @@ class Details(QDialog):
         if "fields" in row:
             html = event_html(row)
         elif "severity" in row:
+            category = row.get("category", "LSASS")
+            target_label = {"NTLM": "Destination", "SAM": "Registry hive"}.get(category, "Target")
             tone = C[{"High": "red", "Medium": "amber", "Low": "blue"}[row["severity"]]]
             html = (f'<h3 style="color:{tone}">{row["severity"]} severity &nbsp; · &nbsp; #{row["id"]}</h3>'
                     f'<p>{escape(row["reason"])}</p>')
             html += table_html([
-                ("Endpoint", row["hostname"]), ("First seen", local(row["timestamp"]).strftime("%d %b %Y  %H:%M:%S")),
+                ("Category", category), ("Endpoint", row["hostname"]),
+                ("First seen", local(row["timestamp"]).strftime("%d %b %Y  %H:%M:%S")),
                 ("Last seen", local(row["last_seen"]).strftime("%d %b %Y  %H:%M:%S")),
                 ("Source", row["source_process"]), ("Source user", row["source_user"]),
                 ("Source PID", row["source_pid"]), ("Process GUID", row["source_guid"]),
-                ("Target", row["target_process"]), ("Granted access", row["granted_access"]),
+                (target_label, row["target_process"]), ("Granted access", row["granted_access"] or None),
                 ("MITRE ATT&CK", row["mitre_id"] or "—"), ("Rule", row["rule"]),
             ])
             html += f'<h2>Evidence ({len(row["evidence"])})</h2>'
@@ -323,5 +339,11 @@ class Details(QDialog):
         else:
             html = table_html([("Hostname", row["hostname"]), ("IP address", row.get("ip") or "—"),
                                ("Operating system", row["os"]), ("Status", row["status"].title()),
-                               ("Last heartbeat", local(row["last_seen"]).strftime("%d %b %Y  %H:%M:%S"))])
+                               ("Last heartbeat", local(row["last_seen"]).strftime("%d %b %Y  %H:%M:%S")),
+                               ("Agent CPU", measurement(row, "cpu_percent")),
+                               ("Working set", measurement(row, "ram_bytes")),
+                               ("Mean delivery", measurement(row, "delivery_ms")),
+                               ("Events delivered", measurement(row, "delivered_events")),
+                               ("Queued events", measurement(row, "queue_size")),
+                               ("Drops since start", measurement(row, "dropped_events"))])
         self.text.setHtml(html)

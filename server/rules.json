@@ -1,6 +1,24 @@
 {
   "correlation_seconds": 120,
   "group_seconds": 60,
+  "hives": {
+    "window_seconds": 15,
+    "sam_export": "High",
+    "other_export": "Medium",
+    "named_file": "Medium",
+    "extensions": ["", ".hiv", ".hive", ".sav", ".save", ".bak", ".reg", ".dat", ".bin"]
+  },
+  "ntlm": {
+    "window_seconds": 90,
+    "failures_before_success": 5,
+    "distinct_failed_accounts": 6,
+    "relay_window_seconds": 30,
+    "administrative_shares": ["ADMIN$", "C$"],
+    "failure_then_success": "Medium",
+    "multi_account_failures": "Medium",
+    "possible_relay": "Medium",
+    "excluded_sources": []
+  },
   "file_extensions": [".dmp", ".mdmp", ".dump"],
   "unusual_paths": ["\\users\\public\\", "\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\downloads\\"],
   "severity": {

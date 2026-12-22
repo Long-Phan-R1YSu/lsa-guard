@@ -9,3 +9,15 @@ __pycache__/
 .env.*
 dist/
 *.log
+*.dpapi
+*.ini
+*.exe
+*.exe~
+*.lnk
+*.csv
+*.pdf
+*.zip
+*.evtx
+*.token
+agent.local.json
+secrets.*

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import detection
+import activity
 
 DB_PATH = Path(__file__).with_name("lsa-guard.sqlite3")
 OFFLINE_AFTER = 90
@@ -27,6 +28,8 @@ def initialize():
         """)
         if "ip" not in {row[1] for row in db.execute("PRAGMA table_info(endpoints)")}:
             db.execute("ALTER TABLE endpoints ADD COLUMN ip TEXT")
+        if "metrics_at" not in {row[1] for row in db.execute("PRAGMA table_info(endpoints)")}:
+            db.execute("ALTER TABLE endpoints ADD COLUMN metrics_at TEXT")
         db.execute("""
             CREATE TABLE IF NOT EXISTS events (
                 hostname TEXT NOT NULL COLLATE NOCASE,
@@ -45,6 +48,14 @@ def initialize():
             WHERE channel = '{detection.SYSMON}'
         """)
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS agent_metrics (
+                hostname TEXT NOT NULL COLLATE NOCASE,
+                sampled_at TEXT NOT NULL,
+                cpu_percent REAL, ram_bytes INTEGER, queue_size INTEGER,
+                dropped_events INTEGER, dropped_interval INTEGER,
+                delivered_events INTEGER, delivery_ms REAL,
+                PRIMARY KEY (hostname, sampled_at)
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS assessments (
                 hostname TEXT PRIMARY KEY COLLATE NOCASE REFERENCES endpoints(hostname),
                 assessed_at TEXT NOT NULL,
@@ -54,6 +65,7 @@ def initialize():
             CREATE INDEX IF NOT EXISTS recent_events ON events(timestamp DESC, hostname, channel, record_id DESC);
             CREATE TABLE IF NOT EXISTS alerts (
                 id INTEGER PRIMARY KEY,
+                category TEXT NOT NULL DEFAULT 'LSASS',
                 hostname TEXT NOT NULL COLLATE NOCASE,
                 group_key TEXT NOT NULL,
                 timestamp TEXT NOT NULL,
@@ -75,10 +87,30 @@ def initialize():
             CREATE TABLE IF NOT EXISTS alert_events (
                 alert_id INTEGER NOT NULL REFERENCES alerts(id),
                 timestamp TEXT NOT NULL,
+                channel TEXT NOT NULL,
                 record_id INTEGER NOT NULL,
-                PRIMARY KEY (alert_id, timestamp, record_id)
+                PRIMARY KEY (alert_id, timestamp, channel, record_id)
             ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS activity_window ON events(hostname, event_id, timestamp);
         """)
+        if "category" not in {row[1] for row in db.execute("PRAGMA table_info(alerts)")}:
+            db.execute("ALTER TABLE alerts ADD COLUMN category TEXT NOT NULL DEFAULT 'LSASS'")
+        # Legacy references were exclusively Sysmon. Record numbers are channel-local.
+        if "channel" not in {row[1] for row in db.execute("PRAGMA table_info(alert_events)")}:
+            db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE alert_events_v2 (
+                    alert_id INTEGER NOT NULL REFERENCES alerts(id),
+                    timestamp TEXT NOT NULL, channel TEXT NOT NULL, record_id INTEGER NOT NULL,
+                    PRIMARY KEY (alert_id, timestamp, channel, record_id)
+                ) WITHOUT ROWID;
+                INSERT INTO alert_events_v2 SELECT alert_id, timestamp,
+                    'Microsoft-Windows-Sysmon/Operational', record_id FROM alert_events;
+                DROP TABLE alert_events;
+                ALTER TABLE alert_events_v2 RENAME TO alert_events;
+                COMMIT;
+            """)
+        db.execute("CREATE INDEX IF NOT EXISTS evidence_lookup ON alert_events(timestamp, channel, record_id)")
 
 
 def register(hostname: str, os_info: str, ip=None):
@@ -86,32 +118,51 @@ def register(hostname: str, os_info: str, ip=None):
         db.execute("""
             INSERT INTO endpoints (hostname, os, last_seen, ip) VALUES (?, ?, ?, ?)
             ON CONFLICT(hostname) DO UPDATE SET
-                os = excluded.os, last_seen = excluded.last_seen, ip = excluded.ip
+                os = excluded.os, last_seen = excluded.last_seen, ip = excluded.ip, metrics_at = NULL
         """, (hostname, os_info, int(time.time()), ip))
 
 
-def heartbeat(hostname: str, ip=None) -> bool:
+def heartbeat(hostname: str, ip=None, metrics=None) -> bool:
+    now = datetime.now(timezone.utc)
+    stamp = now.isoformat(timespec="microseconds") if metrics is not None else None
     with connect() as db:
+        db.execute("BEGIN")
         result = db.execute(
-            "UPDATE endpoints SET last_seen = ?, ip = ? WHERE hostname = ?",
-            (int(time.time()), ip, hostname),
+            "UPDATE endpoints SET last_seen = ?, ip = ?, metrics_at = ? WHERE hostname = ?",
+            (int(now.timestamp()), ip, stamp, hostname),
         )
-        return result.rowcount == 1
+        if not result.rowcount:
+            return False
+        if metrics is not None:
+            db.execute("""
+                INSERT INTO agent_metrics (hostname, sampled_at, cpu_percent, ram_bytes, queue_size,
+                    dropped_events, dropped_interval, delivered_events, delivery_ms)
+                VALUES (:hostname, :stamp, :cpu_percent, :ram_bytes, :queue_size,
+                    :dropped_events, :dropped_interval, :delivered_events, :delivery_ms)
+            """, metrics | {"hostname": hostname, "stamp": stamp})
+        db.commit()
+        return True
 
 
 def endpoints():
     now = int(time.time())
     with connect() as db:
-        rows = db.execute("SELECT hostname, ip, os, last_seen FROM endpoints ORDER BY hostname")
+        db.row_factory = sqlite3.Row
+        rows = db.execute("""
+            SELECT e.hostname, e.ip, e.os, e.last_seen, m.sampled_at, m.cpu_percent, m.ram_bytes,
+                   m.queue_size, m.dropped_events, m.delivery_ms, m.delivered_events
+            FROM endpoints e LEFT JOIN agent_metrics m
+              ON e.hostname = m.hostname AND e.metrics_at = m.sampled_at ORDER BY e.hostname
+        """)
         return [
             {
-                "hostname": hostname,
-                "ip": ip,
-                "os": os_info,
-                "last_seen": datetime.fromtimestamp(last_seen, timezone.utc),
-                "status": "online" if now - last_seen < OFFLINE_AFTER else "offline",
+                "hostname": row["hostname"], "ip": row["ip"], "os": row["os"],
+                "last_seen": datetime.fromtimestamp(row["last_seen"], timezone.utc),
+                "status": "online" if now - row["last_seen"] < OFFLINE_AFTER else "offline",
+                "metrics": {k: row[k] for k in row.keys()[4:]}
+                    if row["sampled_at"] and now - row["last_seen"] < OFFLINE_AFTER else None,
             }
-            for hostname, ip, os_info, last_seen in rows
+            for row in rows
         ]
 
 
@@ -209,10 +260,14 @@ def store_events(hostname: str, events) -> bool:
                 ON CONFLICT DO NOTHING
             """, (hostname, timestamp, event.channel, event.record_id, event.event_id, event.provider,
                   json.dumps(event.fields, separators=(",", ":"), ensure_ascii=False)))
-            if inserted.rowcount and event.channel == detection.SYSMON:
-                record = detection.Record(timestamp, event.record_id, event.event_id, event.fields)
+            if not inserted.rowcount:
+                continue
+            record = detection.Record(timestamp, event.record_id, event.event_id, event.fields, event.channel)
+            if event.channel == detection.SYSMON:
                 for access, finding in detection.findings(db, hostname, record):
                     save_alert(db, hostname, access, finding)
+            for anchor, finding in activity.findings(db, hostname, record):
+                save_alert(db, hostname, anchor, finding)
         db.commit()
         return True
 
@@ -228,20 +283,21 @@ def recent_events(hostname: str, limit: int):
 
 
 def save_alert(db, hostname, access, finding):
-    key = detection.group_key(access)
+    key = finding.get("key") or detection.group_key(access)
+    category = finding.get("category", "LSASS")
     existing = db.execute(
         "SELECT id, severity, rule FROM alerts WHERE hostname = ? AND group_key = ?",
         (hostname, key),
     ).fetchone()
     if existing is None:
         alert_id = db.execute("""
-            INSERT INTO alerts (hostname, group_key, timestamp, last_seen, source_process,
+            INSERT INTO alerts (hostname, category, group_key, timestamp, last_seen, source_process,
                 source_user, source_guid, source_pid, target_process, granted_access,
                 rule, severity, reason, mitre_id)
-            VALUES (:hostname, :key, :timestamp, :timestamp, :source_process, :source_user,
+            VALUES (:hostname, :category, :key, :timestamp, :timestamp, :source_process, :source_user,
                 :source_guid, :source_pid, :target_process, :granted_access,
                 :rule, :severity, :reason, :mitre_id)
-        """, finding | {"hostname": hostname, "key": key}).lastrowid
+        """, finding | {"hostname": hostname, "category": category, "key": key}).lastrowid
     else:
         alert_id, severity, rule = existing
         db.execute("""
@@ -250,23 +306,24 @@ def save_alert(db, hostname, access, finding):
         """, (access.timestamp, access.timestamp, alert_id))
         # Late evidence may strengthen an alert. A later routine hit must not downgrade it.
         ranks = {"Low": 1, "Medium": 2, "High": 3}
-        if (ranks[finding["severity"]], finding["rule"] == "read_then_file") >= (
-            ranks[severity], rule == "read_then_file"
+        priority = {"read_then_file": 1, "named_file": -1}
+        if (ranks[finding["severity"]], priority.get(finding["rule"], 0)) >= (
+            ranks[severity], priority.get(rule, 0)
         ):
             db.execute("""
                 UPDATE alerts SET rule = :rule, severity = :severity, reason = :reason,
-                    source_process = :source_process, source_user = :source_user, source_pid = :source_pid
+                    source_process = :source_process, source_user = :source_user, source_pid = :source_pid,
+                    source_guid = :source_guid, mitre_id = :mitre_id
                 WHERE id = :id
             """, finding | {"id": alert_id})
-    # All evidence belongs to this alert's hostname and the Sysmon channel.
     db.executemany("""
-        INSERT OR IGNORE INTO alert_events (alert_id, timestamp, record_id) VALUES (?, ?, ?)
-    """, [(alert_id, r.timestamp, r.record_id) for r in finding["evidence"]])
+        INSERT OR IGNORE INTO alert_events (alert_id, timestamp, channel, record_id) VALUES (?, ?, ?, ?)
+    """, [(alert_id, r.timestamp, r.channel, r.record_id) for r in finding["evidence"]])
 
 
-def list_alerts(hostname, severity, rule, since, until, limit, offset):
+def list_alerts(hostname, severity, rule, since, until, limit, offset, category=None):
     clauses, values = [], []
-    for column, value in (("hostname", hostname), ("severity", severity), ("rule", rule)):
+    for column, value in (("hostname", hostname), ("severity", severity), ("rule", rule), ("category", category)):
         if value is not None:
             clauses.append(f"{column} = ?")
             values.append(value)
@@ -295,9 +352,9 @@ def alert_details(alert_id):
         del alert["group_key"]
         records = db.execute("""
             SELECT e.* FROM alert_events a JOIN events e
-              ON e.timestamp = a.timestamp AND e.record_id = a.record_id
-            WHERE a.alert_id = ? AND e.hostname = ? AND e.channel = ?
-            ORDER BY a.timestamp, a.record_id
-        """, (alert_id, alert["hostname"], detection.SYSMON))
+              ON e.timestamp = a.timestamp AND e.record_id = a.record_id AND e.channel = a.channel
+            WHERE a.alert_id = ? AND e.hostname = ?
+            ORDER BY a.timestamp, a.channel, a.record_id
+        """, (alert_id, alert["hostname"]))
         alert["evidence"] = [dict(r) | {"fields": json.loads(r["fields"])} for r in records]
         return alert

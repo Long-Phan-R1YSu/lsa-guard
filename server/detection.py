@@ -69,7 +69,39 @@ class Severities(BaseModel, extra="forbid"):
     handle_duplication: Severity | None
 
 
+class HiveRules(BaseModel, extra="forbid"):
+    window_seconds: int = Field(ge=1, le=120)
+    sam_export: Severity | None
+    other_export: Severity | None
+    named_file: Severity | None
+    extensions: list[str]
+
+
+class NTLMRules(BaseModel, extra="forbid"):
+    window_seconds: int = Field(ge=5, le=600)
+    failures_before_success: int = Field(ge=3, le=100)
+    distinct_failed_accounts: int = Field(ge=3, le=100)
+    relay_window_seconds: int = Field(ge=1, le=120)
+    administrative_shares: list[str]
+    failure_then_success: Severity | None
+    multi_account_failures: Severity | None
+    possible_relay: Severity | None
+    excluded_sources: list[str]
+
+    @field_validator("excluded_sources")
+    @classmethod
+    def normalize_sources(cls, values):
+        return [value.strip().casefold() for value in values]
+
+    @field_validator("administrative_shares")
+    @classmethod
+    def normalize_shares(cls, values):
+        return [value.strip().upper() for value in values]
+
+
 class Rules(BaseModel, extra="forbid"):
+    hives: HiveRules
+    ntlm: NTLMRules
     correlation_seconds: int = Field(ge=1, le=3600)
     group_seconds: int = Field(ge=1, le=3600)
     file_extensions: list[str]
@@ -87,6 +119,7 @@ class Record:
     record_id: int
     event_id: int
     fields: dict[str, str]
+    channel: str = SYSMON
 
     def guid(self):
         key = "SourceProcessGUID" if self.event_id == 10 else "ProcessGuid"

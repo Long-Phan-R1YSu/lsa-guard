@@ -19,6 +19,7 @@ const heartbeatInterval = 30 * time.Second
 type report struct {
 	Hostname string `json:"hostname"`
 	OS       string `json:"os,omitempty"`
+	Metrics  *metrics `json:"metrics,omitempty"`
 }
 
 func windowsInfo() string {
@@ -75,6 +76,7 @@ func main() {
 	}
 	registration := report{Hostname: hostname, OS: windowsInfo()}
 	heartbeat := report{Hostname: hostname}
+	monitor := sampler{cpu: readCPU()}
 	queue := subscribeEvents()
 	var sender sync.Once
 	retry := 2 * time.Second
@@ -89,7 +91,11 @@ func main() {
 			retry = 2 * time.Second
 			for err == nil {
 				time.Sleep(heartbeatInterval)
+				heartbeat.Metrics = monitor.sample(len(queue))
 				err = post(server+"/heartbeat", token, heartbeat)
+				if err == nil {
+					monitor.acknowledge(heartbeat.Metrics)
+				}
 			}
 		}
 		log.Printf("%v; retrying registration in %s", err, retry)

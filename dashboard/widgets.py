@@ -99,10 +99,30 @@ def activity(row):
 # Each table has one flexible column. The remaining widths are in logical pixels.
 EVENTS = [("Time", 152, lambda r: stamp(r["timestamp"])), ("Endpoint", 155, "hostname"),
           ("Channel", 106, channel), ("Event ID", 88, "event_id"), ("Activity", 0, activity)]
-ENDPOINTS = [("Hostname", 166, "hostname"), ("IP address", 152, "ip"), ("Operating system", 0, "os"),
-             ("Status", 111, lambda r: r["status"].title()), ("Last heartbeat", 156, lambda r: stamp(r["last_seen"]))]
+def measurement(row, key):
+    value = (row.get("metrics") or {}).get(key)
+    if value is None:
+        return "Unknown"
+    if key == "cpu_percent":
+        return f"{value:.2f}%"
+    if key == "ram_bytes":
+        return f"{value / 1048576:.1f} MiB"
+    if key == "delivery_ms":
+        return f"{value:,.1f} ms"
+    return f"{value:,}"
+
+
+ENDPOINTS = [("Hostname", 142, "hostname"), ("Status", 108, lambda r: r["status"].title()),
+             ("Agent CPU", 100, lambda r: measurement(r, "cpu_percent")),
+             ("RAM", 110, lambda r: measurement(r, "ram_bytes")),
+             ("Delivery", 115, lambda r: measurement(r, "delivery_ms")),
+             ("Queue", 94, lambda r: measurement(r, "queue_size")),
+             ("Dropped", 98, lambda r: measurement(r, "dropped_events")),
+             ("IP address", 140, "ip"), ("Operating system", 0, "os"),
+             ("Last heartbeat", 156, lambda r: stamp(r["last_seen"]))]
 ALERTS = [("Last seen", 152, lambda r: stamp(r["last_seen"])), ("Severity", 111, "severity"),
-          ("Endpoint", 150, "hostname"), ("Detection reason", 0, "reason"), ("MITRE ATT&CK", 132, "mitre_id")]
+          ("Category", 95, lambda r: r.get("category", "LSASS")), ("Endpoint", 134, "hostname"),
+          ("Detection reason", 0, "reason"), ("MITRE ATT&CK", 132, "mitre_id")]
 
 
 class Rows(QAbstractTableModel):

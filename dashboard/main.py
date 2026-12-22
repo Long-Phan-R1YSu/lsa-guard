@@ -1,12 +1,17 @@
+import ctypes
+import os
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QLockFile
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QMainWindow, QStackedWidget, QWidget
 
 import connection
+from backend import Backend, ROOT
 from pages import Details, Overview, Records, Settings
 from protection import Protection
+from report_page import Reports
 from style import apply_theme, icon, set_icon
 from widgets import button, label, layout, line
 
@@ -17,17 +22,22 @@ PAGES = {
     "protection": ("Protection", "/assessments", 15),
     "live": ("Live Events", "/events", 3),
     "detections": ("Detections", "/alerts?limit=200", 8),
+    "reports": ("Reports", "/endpoints", 30),
     "settings": ("Settings", "/endpoints", 30),
 }
 
 
 class Dashboard(QMainWindow):
-    def __init__(self):
+    def __init__(self, backend=None):
         super().__init__()
+        self.backend = backend
         server, token, theme, remember = connection.load()
+        prefs = connection.preferences()
+        lab = os.getenv("LSA_LAB_CIDR") or prefs.value("lab", "192.168.202.0/24")
         apply_theme(theme)
         self.setWindowTitle("LSA Guard")
-        self.setWindowIcon(icon("brand", size=40))
+        logo = QIcon(str(ROOT / "assets/lsa-guard.ico"))
+        self.setWindowIcon(logo if not logo.isNull() else icon("brand", size=40))
         self.setMinimumSize(860, 550)
         self.client = connection.Client(self)
         self.timer = QTimer(self)
@@ -107,9 +117,10 @@ class Dashboard(QMainWindow):
 
         self.stack = QStackedWidget()
         self.main_box.addWidget(self.stack, 1)
-        self.settings = Settings(server, token, theme, remember, self.apply_settings)
+        self.settings = Settings(server, token, theme, remember or not prefs.contains("address"), self.apply_settings, lab)
         self.pages = {"overview": Overview(self.open_record, lambda: self.navigate("live"))}
         self.pages["protection"] = Protection()
+        self.pages["reports"] = Reports(self.client)
         for kind in ("endpoints", "live", "detections"):
             self.pages[kind] = Records(kind, self.open_record, self.pause)
         self.pages["settings"] = self.settings
@@ -118,7 +129,7 @@ class Dashboard(QMainWindow):
         self.apply_size()
         self.icons()
         if token:
-            self.configure(server, token)
+            self.configure(server, token, save=bool(backend and not prefs.contains("address")))
         elif remember:
             self.settings.message("Unable to load the saved token. Enter it again.", True)
         self.navigate("overview" if self.configured else "settings")
@@ -176,7 +187,8 @@ class Dashboard(QMainWindow):
             if key != "settings":
                 self.error.setText("Connect to the server to load monitoring data.")
                 self.banner.show()
-                self.pages[key].table.message("Not connected", "Enter the server address and token in Settings.")
+                if key != "reports":
+                    self.pages[key].table.message("Not connected", "Enter the server address and token in Settings.")
             return
         self.refresh()
 
@@ -184,9 +196,13 @@ class Dashboard(QMainWindow):
         try:
             if not token or not all("!" <= c <= "~" for c in token):
                 raise ValueError("Enter a token using visible ASCII characters without spaces.")
+            server = connection.address(server)
+            lab = connection.subnet(self.settings.lab.text(), server)
             if save:
-                connection.save(connection.address(server), token, self.settings.theme.currentText(),
-                                self.settings.remember.isChecked())
+                connection.save(server, token, self.settings.theme.currentText(),
+                                self.settings.remember.isChecked(), lab)
+            if self.backend:
+                self.backend.start(server, lab, token)
             self.client.configure(server, token)
         except (ValueError, OSError) as error:
             self.settings.message(str(error), True)
@@ -210,9 +226,11 @@ class Dashboard(QMainWindow):
         for key, page in self.pages.items():
             if key != "settings":
                 page.display(None)
-                page.table.message("Loading…")
+                if key != "reports":
+                    page.table.message("Loading…")
                 if isinstance(page, Records):
                     page.search.clear()
+                    page.category.setCurrentIndex(0)
                     page.choice.setCurrentIndex(0)
         self.icons()
         self.navigate("overview")
@@ -259,7 +277,9 @@ class Dashboard(QMainWindow):
             else:
                 self.error.setText(f"{error} Retrying automatically.")
                 self.banner.show()
-                if key not in self.updated:
+                if key == "reports":
+                    page.display(None)
+                elif key not in self.updated:
                     page.table.message("Server unavailable", "Waiting to reconnect.")
             self.last_update.setText(self.updated.get(key, "Disconnected"))
         else:
@@ -294,6 +314,7 @@ class Dashboard(QMainWindow):
         self.timer.stop()
         self.client.cancel("page")
         self.client.cancel("detail")
+        self.client.cancel("export")
         super().closeEvent(event)
 
 
@@ -301,6 +322,22 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setApplicationName("LSA Guard")
     app.setStyle("Fusion")
-    window = Dashboard()
+    backend = None
+    if "--managed" in sys.argv:
+        folder = os.path.dirname(connection.preferences().fileName())
+        os.makedirs(folder, exist_ok=True)
+        lock = QLockFile(os.path.join(folder, "launcher.lock"))
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            user32 = ctypes.windll.user32
+            user32.FindWindowW.restype = ctypes.c_void_p
+            hwnd = user32.FindWindowW(None, "LSA Guard")
+            if hwnd:
+                user32.ShowWindow(ctypes.c_void_p(hwnd), 9)
+                user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+            sys.exit(0)
+        backend = Backend()
+        app.aboutToQuit.connect(backend.stop)
+    window = Dashboard(backend)
     window.show()
     sys.exit(app.exec())

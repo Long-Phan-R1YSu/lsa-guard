@@ -4,6 +4,7 @@
       <ProcessCreate onmatch="include">
         <Image condition="end with">\lsass.exe</Image>
         <ParentImage condition="end with">\lsass.exe</ParentImage>
+        <Image condition="end with">\reg.exe</Image>
       </ProcessCreate>
     </RuleGroup>
     <ProcessAccess onmatch="include">
@@ -13,6 +14,7 @@
       <FileCreate onmatch="include">
         <Image condition="end with">\lsass.exe</Image>
         <TargetFilename condition="contains">lsass</TargetFilename>
+        <Image condition="end with">\reg.exe</Image>
       </FileCreate>
     </RuleGroup>
   </EventFiltering>
