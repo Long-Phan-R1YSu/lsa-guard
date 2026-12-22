@@ -1,0 +1,22 @@
+{
+  "correlation_seconds": 120,
+  "group_seconds": 60,
+  "file_extensions": [".dmp", ".mdmp", ".dump"],
+  "unusual_paths": ["\\users\\public\\", "\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\downloads\\"],
+  "severity": {
+    "read_then_file": "High",
+    "read_and_modify": "High",
+    "read_unusual_source": "High",
+    "memory_read": "Medium",
+    "process_modification": "Medium",
+    "handle_duplication": "Low"
+  },
+  "allowlist": [
+    {
+      "image": "C:\\Windows\\System32\\wininit.exe",
+      "user": "NT AUTHORITY\\SYSTEM",
+      "target": "C:\\Windows\\System32\\lsass.exe",
+      "access": ["0x1fffff", "0x1f0fff"]
+    }
+  ]
+}

@@ -1,0 +1,327 @@
+from html import escape
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QLineEdit, QSizePolicy, QTextEdit, QWidget,
+)
+
+from style import C, icon, set_icon
+from widgets import (
+    ALERTS, ENDPOINTS, EVENTS, Combo, Table, Volume, activity, button, channel, label,
+    layout, line, local, panel,
+)
+
+
+class Overview(QWidget):
+    def __init__(self, open_record, view_events):
+        super().__init__()
+        box = layout(self, gap=16)
+        strip = panel()
+        box.addWidget(strip)
+        row = layout(strip, True, (22, 15, 22, 15), 22)
+        self.metrics = []
+        for name, glyph in (("Endpoints online", "endpoints"), ("Events collected", "live"),
+                            ("Detections", "detections")):
+            if self.metrics:
+                row.addWidget(line(True))
+            group = layout(None, gap=3)
+            header = layout(None, True, gap=8)
+            mark = label()
+            header.addWidget(mark)
+            header.addWidget(label(name, "label"))
+            header.addStretch()
+            group.addLayout(header)
+            values = layout(None, True, gap=10)
+            value, detail = label("—", "metric"), label("", "muted")
+            values.addWidget(value)
+            values.addWidget(detail, 1, Qt.AlignmentFlag.AlignBottom)
+            detail.setContentsMargins(0, 0, 0, 5)
+            group.addLayout(values)
+            row.addLayout(group, 1)
+            self.metrics.append((mark, glyph, value, detail))
+
+        graph = panel()
+        graph.setMaximumHeight(232)
+        box.addWidget(graph, 2)
+        content = layout(graph, margins=(20, 14, 20, 15), gap=10)
+        header = layout(None, True)
+        header.addWidget(label("Event volume", "section"))
+        header.addStretch()
+        header.addWidget(label("Last 30 minutes   ·   per minute", "muted"))
+        content.addLayout(header)
+        self.chart = Volume()
+        content.addWidget(self.chart, 1)
+        recent = panel()
+        box.addWidget(recent, 3)
+        content = layout(recent, margins=(2, 0, 2, 8), gap=0)
+        header = layout(None, True, (18, 8, 12, 8))
+        header.addWidget(label("Recent activity", "section"))
+        header.addStretch()
+        header.addWidget(button("View events  →", view_events, "link"))
+        content.addLayout(header)
+        self.table = Table(EVENTS, open_record)
+        content.addWidget(self.table, 1)
+
+    def refresh_icons(self):
+        for mark, glyph, _, _ in self.metrics:
+            mark.setPixmap(icon(glyph, "blue").pixmap(18, 18))
+
+    def display(self, data):
+        self.chart.set_data(data)
+        self.table.show_rows(data["recent"] if data else [], "No events yet",
+                             "New Windows events will appear here.")
+        values = [
+            (data["online"], f"of {data['endpoints']:,} total"),
+            (data["events"], "all time"),
+            (data["alerts"], f"{data['high']:,} high severity"),
+        ] if data else [(None, "")] * 3
+        for (_, _, value, detail), (v, note) in zip(self.metrics, values):
+            value.setText("—" if v is None else f"{v:,}")
+            detail.setText(note)
+        self.metrics[2][3].setStyleSheet(f"color: {C['red']}" if data and data["high"] else "")
+
+
+class Records(QWidget):
+    def __init__(self, kind, opened, pause):
+        super().__init__()
+        self.kind = kind
+        self.rows = None
+        self.paused = False
+        columns, prompt, choices, self.empty_text = {
+            "endpoints": (ENDPOINTS, "Search endpoints", ["All statuses", "Online", "Offline"],
+                          ("No endpoints registered", "Start an agent to see its status here.")),
+            "live": (EVENTS, "Search events, IDs or fields", ["All channels", "Security", "Sysmon", "System"],
+                     ("No events yet", "Waiting for Windows events from registered endpoints.")),
+            "detections": (ALERTS, "Search detections", ["All severities", "High", "Medium", "Low"],
+                           ("No detections yet", "Alerts will appear here when a rule matches.")),
+        }[kind]
+        card = panel()
+        layout(self).addWidget(card)
+        box = layout(card, margins=(2, 0, 2, 0), gap=0)
+        toolbar = layout(None, True, (16, 16, 16, 16), 10)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(prompt)
+        self.search.setMinimumWidth(155)
+        self.search.setMaximumWidth(380)
+        self.search_icon = self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        toolbar.addWidget(self.search, 3)
+        toolbar.addStretch(1)
+        self.host = Combo(["All endpoints"])
+        self.host.setVisible(kind != "endpoints")
+        self.host.setMaximumWidth(170)
+        self.host.setMinimumWidth(145)
+        toolbar.addWidget(self.host)
+        self.choice = Combo(choices)
+        self.choice.setMinimumWidth(146)
+        toolbar.addWidget(self.choice)
+        self.pause_button = button("Pause", pause)
+        self.pause_button.setVisible(kind == "live")
+        self.pause_button.setEnabled(False)
+        toolbar.addWidget(self.pause_button)
+        box.addLayout(toolbar)
+        self.table = Table(columns, opened)
+        box.addWidget(self.table, 1)
+        footer = layout(None, True, (17, 11, 17, 12))
+        self.count = label("", "muted")
+        footer.addWidget(self.count)
+        footer.addStretch()
+        footer.addWidget(label("Select a row for details", "small"))
+        box.addLayout(footer)
+        self.search.textChanged.connect(self.filter)
+        self.choice.currentIndexChanged.connect(self.filter)
+        self.host.currentIndexChanged.connect(self.filter)
+
+    def refresh_icons(self):
+        self.search_icon.setIcon(icon("search"))
+        self.pause_button.setText("Resume" if self.paused else "Pause")
+        set_icon(self.pause_button, "play" if self.paused else "pause", "blue", 16)
+
+    def display(self, data):
+        self.pause_button.setEnabled(data is not None)
+        if self.rows == data and data is not None:
+            return
+        self.rows = data
+        self.terms = [(str(r) + (" " + activity(r) if self.kind == "live" else "")).casefold()
+                      for r in data or []]
+        if self.kind != "endpoints":
+            previous = self.host.currentText()
+            hosts = sorted({r["hostname"] for r in data or []}, key=str.casefold)
+            self.host.blockSignals(True)
+            self.host.clear()
+            self.host.addItems(["All endpoints"] + hosts)
+            if previous in hosts:
+                self.host.setCurrentText(previous)
+            self.host.blockSignals(False)
+        if data is None:
+            self.count.clear()
+            self.table.model.replace([])
+        else:
+            self.filter()
+
+    def filter(self):
+        if self.rows is None:
+            return
+        term = self.search.text().strip().casefold()
+        choice = self.choice.currentText()
+        items = []
+        for row, text in zip(self.rows, self.terms):
+            if term not in text or (self.host.currentIndex() > 0 and self.host.currentText() != row["hostname"]):
+                continue
+            if self.choice.currentIndex():
+                value = channel(row) if self.kind == "live" else row.get("severity", row.get("status"))
+                if value.casefold() != choice.casefold():
+                    continue
+            items.append(row)
+        total = len(self.rows)
+        noun = {"live": "events", "detections": "alerts", "endpoints": "endpoints"}[self.kind]
+        scope = "recent " if self.kind != "endpoints" else ""
+        self.count.setText(f"{len(items):,} of {total:,} {scope}{noun}" + ("   ·   Paused" if self.paused else ""))
+        empty = ("No matching records", "Try a different search or filter.") if self.rows else self.empty_text
+        self.table.show_rows(items, *empty)
+
+
+class Settings(QWidget):
+    def __init__(self, server, token, theme, remember, apply):
+        super().__init__()
+        frame = panel()
+        frame.setMaximumWidth(690)
+        frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        outer = layout(self)
+        outer.addWidget(frame)
+        outer.addStretch()
+        box = layout(frame, margins=(24, 20, 24, 22), gap=12)
+        box.addWidget(label("Server connection", "section"))
+        box.addWidget(label("Use the private IPv4 address and port of your LSA Guard server.", "muted"))
+        self.server = QLineEdit(server)
+        self.server.setPlaceholderText("192.168.202.1:8000")
+        self.token = QLineEdit(token)
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token.setPlaceholderText("Enter the server token")
+        self.eye = self.token.addAction(icon("eye"), QLineEdit.ActionPosition.TrailingPosition)
+        self.eye.triggered.connect(self.toggle_token)
+        for text, widget in (("Server address", self.server), ("Authentication token", self.token)):
+            group = layout(None, gap=6)
+            group.addWidget(label(text, "label"))
+            group.addWidget(widget)
+            box.addLayout(group)
+        self.remember = QCheckBox("Remember token for this Windows account")
+        self.remember.setChecked(remember)
+        box.addWidget(self.remember)
+        box.addSpacing(3)
+        box.addWidget(line())
+        theme_row = layout(None, True)
+        theme_row.addWidget(label("Theme", "label"))
+        theme_row.addStretch()
+        self.theme = Combo(["Dark", "Light"])
+        self.theme.setCurrentText(theme)
+        self.theme.setMinimumWidth(155)
+        theme_row.addWidget(self.theme)
+        box.addLayout(theme_row)
+        box.addWidget(line())
+        self.note = label("", "muted")
+        self.note.setWordWrap(True)
+        actions = layout(None, True, gap=18)
+        actions.addWidget(button("Save and connect", apply, "primary"))
+        actions.addWidget(self.note, 1)
+        box.addLayout(actions)
+        self.token.returnPressed.connect(apply)
+        self.refresh_icons()
+
+    def toggle_token(self):
+        self.token.setEchoMode(QLineEdit.EchoMode.Normal if self.token.echoMode() == QLineEdit.EchoMode.Password
+                               else QLineEdit.EchoMode.Password)
+        self.refresh_icons()
+
+    def refresh_icons(self):
+        hidden = self.token.echoMode() == QLineEdit.EchoMode.Password
+        self.eye.setIcon(icon("eye" if hidden else "hide"))
+        self.eye.setToolTip("Show token" if hidden else "Hide token")
+
+    def message(self, text, error=False):
+        self.note.setText(text)
+        self.note.setStyleSheet(f"color: {C['red' if error else 'green']};")
+
+
+def table_html(pairs):
+    cells = []
+    for key, value in pairs:
+        if value is not None:
+            cells.append(f'<tr><td width="166" style="color:{C["muted"]}">{escape(key)}</td>'
+                         f'<td>{escape(str(value))}</td></tr>')
+    return '<table width="100%" cellpadding="4">' + "".join(cells) + "</table>"
+
+
+def event_html(row):
+    when = local(row["timestamp"]).strftime("%d %b %Y  %H:%M:%S.%f")
+    return (f'<h3 style="color:{C["blue"]}">{row["event_id"]} &nbsp; {escape(activity(row))}</h3>'
+            + table_html([("Time", when), ("Endpoint", row["hostname"]), ("Record ID", row["record_id"]),
+                          ("Provider", row["provider"]), ("Channel", row["channel"]), *row["fields"].items()]))
+
+
+class Details(QDialog):
+    page_size = 10
+
+    def __init__(self, parent, title):
+        super().__init__(parent)
+        self.setWindowTitle(title + " — LSA Guard")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.resize(min(740, parent.width() - 60), min(660, parent.height() - 54))
+        box = layout(self, margins=(22, 18, 22, 18))
+        box.addWidget(label(title, "section"))
+        self.text = QTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setPlainText("Loading evidence…")
+        box.addWidget(self.text, 1)
+        footer = layout(None, True)
+        self.previous = button("Previous", lambda: self.evidence_page(self.offset - self.page_size))
+        self.next = button("Next", lambda: self.evidence_page(self.offset + self.page_size))
+        self.range = label("", "muted")
+        for widget in (self.previous, self.range, self.next):
+            widget.hide()
+            footer.addWidget(widget)
+        footer.addStretch()
+        footer.addWidget(button("Close", self.accept))
+        box.addLayout(footer)
+
+    def evidence_page(self, offset):
+        self.offset = offset
+        total = len(self.evidence)
+        end = min(total, offset + self.page_size)
+        if total > self.page_size:
+            self.previous.setEnabled(offset > 0)
+            self.next.setEnabled(end < total)
+            self.range.setText(f"Evidence {offset + 1}–{end} of {total}")
+            for widget in (self.previous, self.range, self.next):
+                widget.show()
+        html = self.summary if not offset else ""
+        self.text.setHtml(html + "".join(event_html(event) for event in self.evidence[offset:end]))
+
+    def display(self, row, error=""):
+        if error:
+            self.text.setPlainText(error)
+            return
+        if "fields" in row:
+            html = event_html(row)
+        elif "severity" in row:
+            tone = C[{"High": "red", "Medium": "amber", "Low": "blue"}[row["severity"]]]
+            html = (f'<h3 style="color:{tone}">{row["severity"]} severity &nbsp; · &nbsp; #{row["id"]}</h3>'
+                    f'<p>{escape(row["reason"])}</p>')
+            html += table_html([
+                ("Endpoint", row["hostname"]), ("First seen", local(row["timestamp"]).strftime("%d %b %Y  %H:%M:%S")),
+                ("Last seen", local(row["last_seen"]).strftime("%d %b %Y  %H:%M:%S")),
+                ("Source", row["source_process"]), ("Source user", row["source_user"]),
+                ("Source PID", row["source_pid"]), ("Process GUID", row["source_guid"]),
+                ("Target", row["target_process"]), ("Granted access", row["granted_access"]),
+                ("MITRE ATT&CK", row["mitre_id"] or "—"), ("Rule", row["rule"]),
+            ])
+            html += f'<h2>Evidence ({len(row["evidence"])})</h2>'
+            self.summary = html
+            self.evidence = row["evidence"]
+            self.evidence_page(0)
+            return
+        else:
+            html = table_html([("Hostname", row["hostname"]), ("IP address", row.get("ip") or "—"),
+                               ("Operating system", row["os"]), ("Status", row["status"].title()),
+                               ("Last heartbeat", local(row["last_seen"]).strftime("%d %b %Y  %H:%M:%S"))])
+        self.text.setHtml(html)

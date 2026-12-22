@@ -1,0 +1,19 @@
+<Sysmon schemaversion="4.82">
+  <EventFiltering>
+    <RuleGroup groupRelation="or">
+      <ProcessCreate onmatch="include">
+        <Image condition="end with">\lsass.exe</Image>
+        <ParentImage condition="end with">\lsass.exe</ParentImage>
+      </ProcessCreate>
+    </RuleGroup>
+    <ProcessAccess onmatch="include">
+      <TargetImage condition="end with">\lsass.exe</TargetImage>
+    </ProcessAccess>
+    <RuleGroup groupRelation="or">
+      <FileCreate onmatch="include">
+        <Image condition="end with">\lsass.exe</Image>
+        <TargetFilename condition="contains">lsass</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>
