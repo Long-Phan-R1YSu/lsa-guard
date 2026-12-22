@@ -20,7 +20,7 @@ class Overview(QWidget):
         box = layout(self, gap=12)
         strip = panel()
         box.addWidget(strip)
-        row = layout(strip, True, (17, 11, 17, 10), 18)
+        row = layout(strip, True, (16, 12, 16, 12), 16)
         self.metrics = []
         for name, glyph in (("Online endpoints", "endpoints"), ("Events", "live"),
                             ("Detections", "detections")):
@@ -46,7 +46,7 @@ class Overview(QWidget):
         graph = panel()
         graph.setMaximumHeight(240)
         box.addWidget(graph, 2)
-        content = layout(graph, margins=(18, 11, 18, 13), gap=10)
+        content = layout(graph, margins=(16, 12, 16, 12), gap=8)
         header = layout(None, True, gap=8)
         header.addWidget(label("Events per minute", "section"))
         self.total = label("", "small")
@@ -68,19 +68,15 @@ class Overview(QWidget):
             self.modes.append((action, glyph))
         content.addLayout(header)
         content.addWidget(self.chart, 1)
-        self.recent = panel()
-        box.addWidget(self.recent, 3)
-        box.addStretch()
-        content = layout(self.recent, margins=(0, 0, 0, 4), gap=0)
-        header = layout(None, True, (17, 5, 10, 5), 8)
+        header = layout(None, True, (16, 6, 12, 6), 8)
         header.addWidget(label("Recent events", "section"))
         header.addStretch()
         self.more = IconButton("arrow", "Open live events", view_events)
         header.addWidget(self.more)
-        content.addLayout(header)
-        self.table = Table(EVENTS, open_record)
-        content.addWidget(self.table, 1)
-        self.table.limit_height(self.recent, 46)
+        self.table = Table(EVENTS, open_record, toolbar=header)
+        self.table.limit_height()
+        box.addWidget(self.table, 3)
+        box.addStretch()
         self.last_data = None
 
     def refresh_icons(self):
@@ -183,7 +179,7 @@ class Records(QWidget):
             "detections": (ALERTS, ["All severities", "High", "Medium", "Low"],
                            ("No detections", "Detections appear when a rule matches.")),
         }[kind]
-        box = layout(self, gap=11)
+        box = layout(self)
         toolbar = layout(None, True, gap=8)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -237,7 +233,7 @@ class Records(QWidget):
             toolbar.addWidget(self.clear_button)
         box.addLayout(self.live_toolbar if kind == "live" else toolbar)
         self.table = Table(columns, opened, kind, min_flex=125 if kind == "endpoints" else 154)
-        self.table.limit_height(self.table)
+        self.table.limit_height()
         box.addWidget(self.table, 1)
         box.addStretch()
         self.search.textChanged.connect(self.filter)
@@ -313,8 +309,8 @@ class Settings(QWidget):
         outer = layout(self)
         outer.addWidget(frame)
         outer.addStretch()
-        box = layout(frame, margins=(18, 16, 18, 16), gap=12)
-        header = layout(None, True, gap=9)
+        box = layout(frame, margins=(16, 16, 16, 16))
+        header = layout(None, True, gap=8)
         self.server_icon = label()
         self.server_icon.setToolTip("Server connection")
         header.addWidget(self.server_icon)
@@ -349,7 +345,7 @@ class Settings(QWidget):
         self.remember.setChecked(remember)
         box.addWidget(self.remember)
         box.addWidget(line())
-        theme_row = layout(None, True, gap=9)
+        theme_row = layout(None, True, gap=8)
         self.theme_icon = label()
         self.theme_icon.setToolTip("Dashboard theme")
         theme_row.addWidget(self.theme_icon)

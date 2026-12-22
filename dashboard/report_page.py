@@ -13,11 +13,11 @@ class Reports(QWidget):
         super().__init__()
         self.client = client
         self.ready = False
-        outer = layout(self, gap=10)
+        outer = layout(self)
         scope = panel()
         outer.addWidget(scope)
-        box = layout(scope, margins=(18, 16, 18, 16), gap=12)
-        header = layout(None, True, gap=9)
+        box = layout(scope, margins=(16, 16, 16, 16))
+        header = layout(None, True, gap=8)
         self.funnel = label()
         self.funnel.setToolTip("Report filters")
         header.addWidget(self.funnel)

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QPushButton, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget,
 )
 
-from style import C, icon, set_icon, set_mark, ui_font
+from style import C, CONTROL_RADIUS, PANEL_RADIUS, icon, rounded_region, set_icon, set_mark, tint, ui_font
 
 
 def layout(parent, horizontal=False, margins=(0, 0, 0, 0), gap=12):
@@ -101,6 +101,12 @@ class Combo(QComboBox):
         self.setView(QListView())
         self.addItems(choices)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def showPopup(self):
+        super().showPopup()
+        popup = self.view().window()
+        if popup.windowType() == Qt.WindowType.Popup:
+            popup.setMask(rounded_region(popup.rect(), CONTROL_RADIUS))
 
     def set_endpoints(self, hosts):
         if hosts == getattr(self, "_hosts", []):
@@ -251,9 +257,7 @@ class Cells(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             if name == "Severity":
                 box = QRectF(rect.x(), rect.center().y() - 10, painter.fontMetrics().horizontalAdvance(text) + 26, 21)
-                tint = QColor(ink)
-                tint.setAlpha(27)
-                painter.setBrush(tint)
+                painter.setBrush(tint(C[tone], C[fill]))
                 painter.drawRoundedRect(box, 4, 4)
                 rect.adjust(7, 0, 0, 0)
             if text != "—":
@@ -295,11 +299,16 @@ class Cells(QStyledItemDelegate):
         painter.restore()
 
 
-class Table(QWidget):
-    def __init__(self, columns, opened, symbol="live", badges=("Status", "Severity"), min_flex=165):
+class Table(QFrame):
+    def __init__(self, columns, opened, symbol="live", badges=("Status", "Severity"), min_flex=165, toolbar=None):
         super().__init__()
+        self.setObjectName("panel")
+        self.toolbar = toolbar
+        box = layout(self, gap=0)
+        if toolbar is not None:
+            box.addLayout(toolbar)
         self.view = QTableView()
-        layout(self).addWidget(self.view)
+        box.addWidget(self.view, 1)
         self.model = Rows(columns, self.view)
         self.min_flex = min_flex
         self.view.setModel(self.model)
@@ -340,10 +349,17 @@ class Table(QWidget):
             widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(widget)
         box.addStretch()
+        self.view.installEventFilter(self)
         self.view.viewport().installEventFilter(self)
         self.message("Loading…")
 
     def eventFilter(self, obj, event):
+        if obj is self.view:
+            # Clip the header, viewport and scrollbars together inside the frame.
+            if event.type() == QEvent.Type.Resize:
+                obj.setMask(rounded_region(obj.rect(), PANEL_RADIUS - self.frameWidth(),
+                                           square_top=self.toolbar is not None))
+            return False
         if event.type() == QEvent.Type.Resize:
             used = sum(self.view.columnWidth(i) for i in range(len(self.model.columns)) if i != self.flex)
             self.view.setColumnWidth(self.flex, max(self.min_flex, obj.width() - used))
@@ -358,7 +374,11 @@ class Table(QWidget):
                 self.cells.hover = row
         return False
 
-    def limit_height(self, container, extra=0):
+    def header_height(self):
+        toolbar = self.toolbar.sizeHint().height() if self.toolbar is not None else 0
+        return toolbar + self.view.horizontalHeader().height() + 2 * self.frameWidth()
+
+    def limit_height(self):
         # Leave short lists at their natural height. Longer lists scroll in the available space.
         bar = self.view.horizontalScrollBar()
 
@@ -367,7 +387,7 @@ class Table(QWidget):
             height = rows * self.view.verticalHeader().defaultSectionSize() if rows else 136
             if bar.maximum():
                 height += bar.sizeHint().height()
-            container.setMaximumHeight(extra + self.view.horizontalHeader().height() + height)
+            self.setMaximumHeight(self.header_height() + height)
 
         bar.rangeChanged.connect(resize)
         self.model.modelReset.connect(resize)
@@ -482,9 +502,7 @@ class Volume(QWidget):
             fill = QPainterPath(trace)
             fill.lineTo(right, base)
             fill.lineTo(left, base)
-            wash = QColor(signal)
-            wash.setAlpha(22)
-            p.fillPath(fill, wash)
+            p.fillPath(fill, tint(C["bars"], C["panel"]))
             p.setPen(QPen(signal, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             p.drawPath(trace)
         if peak and self.hover >= 0:

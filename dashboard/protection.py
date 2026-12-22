@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QFrame, QPushButton, QScrollArea, QSizePolicy, QStyle, QTextEdit, QWidget,
 )
 
-from style import C, icon, set_mark, ui_font
+from style import C, CONTROL_RADIUS, icon, set_mark, tint, ui_font
 from widgets import Cells, IconButton, Table, label, layout, local, panel, stamp
 
 
@@ -154,7 +154,7 @@ class FleetTable(Table):
 
     def display(self, rows):
         self.show_rows(rows, "No endpoints", "Start an agent to receive protection assessments.")
-        self.setFixedHeight(32 + 52 * min(len(rows), 5) if rows else 170)
+        self.setFixedHeight(self.header_height() + 52 * min(len(rows), 5) if rows else 170)
 
 
 class Evidence(QTextEdit):
@@ -351,7 +351,7 @@ class Protection(QWidget):
     def __init__(self):
         super().__init__()
         self.selected = None
-        outer = layout(self, gap=13)
+        outer = layout(self)
         metrics = layout(None, True, (0, 0, 0, 3), 8)
         self.metrics = {}
         for name in ("Endpoints", "Current", "Stale", "Awaiting", "Needs review"):
@@ -365,7 +365,7 @@ class Protection(QWidget):
             self.metrics[name] = mark, value
         outer.addLayout(metrics)
 
-        split = layout(None, True, gap=18)
+        split = layout(None, True, gap=16)
         outer.addLayout(split, 1)
         self.left = scroll_area()
         split.addWidget(self.left, 43)
@@ -395,7 +395,7 @@ class Protection(QWidget):
         self.detail = panel()
         right.addWidget(self.detail)
         right.addStretch()
-        body = layout(self.detail, margins=(15, 17, 15, 12), gap=0)
+        body = layout(self.detail, margins=(16, 16, 16, 12), gap=0)
         header = layout(None, True, (6, 0, 6, 0), 8)
         self.mark, self.host = label(), label("", "section")
         self.mark.setToolTip("Selected endpoint")
@@ -442,10 +442,9 @@ class Protection(QWidget):
             ("dot", "subtle"), ("detections", "muted"),
         )):
             set_mark(mark, glyph, tone, 9 if glyph == "dot" else 15)
-        amber = QColor(C["amber"])
+        notice = tint(C["amber"], C["panel"]).name()
         self.setStyleSheet(f"""
-            QFrame#panel {{ border: none; }}
-            #reportNotice {{ background: rgba({amber.red()}, {amber.green()}, {amber.blue()}, 22); border-radius: 6px; }}
+            #reportNotice {{ background: {notice}; border-radius: {CONTROL_RADIUS}px; }}
             #disclosure {{ background: transparent; border: none; padding: 0; min-height: 40px; max-height: 40px; }}
             #disclosure:hover, #disclosure:focus {{ background: {C['hover']}; }}
         """)

@@ -15,7 +15,7 @@ from backend import Backend, ROOT
 from pages import Details, Overview, Records, Settings
 from protection import Protection
 from report_page import Reports
-from style import apply_theme, icon, set_icon, set_mark, ui_font
+from style import WINDOW_RADIUS, apply_theme, icon, rounded_region, set_icon, set_mark, ui_font
 from widgets import IconButton, button, label, layout, line
 
 
@@ -98,20 +98,22 @@ class Dashboard(QMainWindow):
             font = QFont(["Segoe Fluent Icons", "Segoe MDL2 Assets"])
             font.setPixelSize(10)
             control.setFont(font)
-            control.setFixedSize(46, 39)
+            control.setFixedSize(32, 32)
             control.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             control.setToolTip(name)
             control.setAccessibleName(name)
+            bar.addSpacing(8)
             bar.addWidget(control)
             if name == "Maximize":
                 self.maximize = control
+        bar.addSpacing(12)
 
         frame = layout(None, True, gap=0)
         shell.addLayout(frame, 1)
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         frame.addWidget(self.sidebar)
-        side = layout(self.sidebar, margins=(10, 18, 10, 12), gap=3)
+        side = layout(self.sidebar, margins=(10, 16, 10, 12), gap=4)
         self.groups = []
         self.nav = {}
         for key, (name, _, _) in PAGES.items():
@@ -136,7 +138,7 @@ class Dashboard(QMainWindow):
         body = QWidget()
         body.setObjectName("body")
         frame.addWidget(body, 1)
-        self.main_box = layout(body, gap=13)
+        self.main_box = layout(body)
         header = layout(None, True, gap=8)
         self.title = label("", "title")
         self.last_update = label("", "small")
@@ -196,9 +198,13 @@ class Dashboard(QMainWindow):
                 ctypes.windll.user32.ScreenToClient(ctypes.c_void_p(msg.hWnd), ctypes.byref(point))
                 scale = self.devicePixelRatioF()
                 px, py = int(point.x / scale), int(point.y / scale)
-                if not self.isMaximized():
-                    x = -1 if px < 5 else int(px >= self.width() - 5)
-                    y = -1 if py < 5 else int(py >= self.height() - 5)
+                if not self.isMaximized() and not self.isFullScreen():
+                    # Keep diagonal resize grips reachable inside the rounded corners.
+                    corner = (min(px, self.width() - 1 - px) < WINDOW_RADIUS and
+                              min(py, self.height() - 1 - py) < WINDOW_RADIUS)
+                    grip = 10 if corner else 5
+                    x = -1 if px < grip else int(px >= self.width() - grip)
+                    y = -1 if py < grip else int(py >= self.height() - grip)
                     if x or y:
                         return True, ((13, 12, 14), (10, 1, 11), (16, 15, 17))[y + 1][x + 1]
                 if py < self.titlebar.height() and not isinstance(self.childAt(px, py), QPushButton):
@@ -215,6 +221,7 @@ class Dashboard(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange:
+            self.update_corners()
             name = "Restore" if self.isMaximized() else "Maximize"
             self.maximize.setText("\ue923" if self.isMaximized() else "\ue922")
             self.maximize.setToolTip(name)
@@ -246,8 +253,15 @@ class Dashboard(QMainWindow):
             action.style().polish(action)
         self.main_box.setContentsMargins(*((16, 14, 16, 16) if self.compact else (26, 19, 26, 22)))
 
+    def update_corners(self):
+        if self.isMaximized() or self.isFullScreen():
+            self.clearMask()
+        else:
+            self.setMask(rounded_region(self.rect(), WINDOW_RADIUS))
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.update_corners()
         if self.toggle.isEnabled() != (event.size().width() >= 960):
             self.apply_size()
 
