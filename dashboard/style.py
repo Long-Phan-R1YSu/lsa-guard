@@ -124,7 +124,7 @@ def apply_theme(theme):
     QLabel, QStackedWidget, QCheckBox { background: transparent; border: none; }
     #sidebar { background: %(nav)s; border-right: 1px solid %(line)s; }
     #titlebar { background: %(nav)s; border-bottom: 1px solid %(line)s; }
-    #panel { background: %(panel)s; border: 1px solid %(line)s; border-radius: 8px; }
+    #panel { background: %(panel)s; border: none; border-radius: 8px; }
     #rule { background: %(line)s; border: none; }
     #brand { font-size: 15px; font-weight: 600; }
     #title { font-size: 26px; font-weight: 700; }
@@ -183,8 +183,8 @@ def apply_theme(theme):
     QTableView::item { border: none; }
     QHeaderView, QHeaderView::section { background: %(field)s; border: none; }
     QHeaderView::section { color: %(muted)s; font-size: 13px; font-weight: 500; letter-spacing: -0.2px;
-        padding: 0 7px 0 15px; border-bottom: 1px solid %(line)s; border-top: 1px solid %(line)s; }
-    QTextEdit { background: %(panel)s; border: 1px solid %(line)s; border-radius: 7px; padding: 12px; }
+        padding: 0 7px 0 15px; border-bottom: 1px solid %(line)s; }
+    QTextEdit { background: %(panel)s; border: none; border-radius: 7px; padding: 12px; }
     QTextEdit#protectionDetails { border: none; padding: 0; }
     QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
     QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }

@@ -76,6 +76,18 @@ class Combo(QComboBox):
         self.addItems(choices)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def set_endpoints(self, hosts):
+        if hosts == getattr(self, "_hosts", []):
+            return
+        self._hosts = hosts
+        previous = self.currentText()
+        self.blockSignals(True)
+        self.clear()
+        self.addItems(["All endpoints", *hosts])
+        if previous in hosts:
+            self.setCurrentText(previous)
+        self.blockSignals(False)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
@@ -131,17 +143,17 @@ def measurement(row, key):
     return f"{value:,}"
 
 
-ENDPOINTS = [("Hostname", 128, "hostname"), ("Status", 84, lambda r: r["status"].title()),
+ENDPOINTS = [("Endpoint", 128, "hostname"), ("Status", 84, lambda r: r["status"].title()),
              ("Agent CPU", 88, lambda r: measurement(r, "cpu_percent")),
              ("RAM", 85, lambda r: measurement(r, "ram_bytes")),
              ("Delivery", 88, lambda r: measurement(r, "delivery_ms")),
-             ("Queue", 78, lambda r: measurement(r, "queue_size")),
+             ("Queue", 84, lambda r: measurement(r, "queue_size")),
              ("Dropped", 82, lambda r: measurement(r, "dropped_events")),
              ("IP address", 122, "ip"), ("Operating system", 0, "os"),
              ("Last heartbeat", 124, lambda r: stamp(r["last_seen"]))]
-ALERTS = [("Last seen", 140, lambda r: stamp(r["last_seen"])), ("Severity", 108, "severity"),
-          ("Category", 93, lambda r: r.get("category", "LSASS")), ("Endpoint", 137, "hostname"),
-          ("Detection reason", 0, "reason"), ("MITRE ATT&CK", 123, "mitre_id")]
+ALERTS = [("Last seen", 124, lambda r: stamp(r["last_seen"])), ("Severity", 102, "severity"),
+          ("Category", 86, lambda r: r.get("category", "LSASS")), ("Endpoint", 126, "hostname"),
+          ("Reason", 0, "reason"), ("MITRE ATT&CK", 118, "mitre_id")]
 
 
 class Rows(QAbstractTableModel):
@@ -298,8 +310,7 @@ class Table(QWidget):
         self.mark = label()
         self.mark.setContentsMargins(0, 0, 0, 4)
         self.caption = label("", "label")
-        self.hint = label("", "small")
-        for widget in (self.mark, self.caption, self.hint):
+        for widget in (self.mark, self.caption):
             widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(widget)
         box.addStretch()
@@ -312,7 +323,6 @@ class Table(QWidget):
             self.view.setColumnWidth(self.flex, max(self.min_flex, obj.width() - used))
             self.empty.setGeometry(obj.rect())
             self.mark.setVisible(obj.height() >= 108)
-            self.hint.setVisible(obj.height() >= 56 and bool(self.hint.text()))
         elif event.type() in (QEvent.Type.MouseMove, QEvent.Type.Leave):
             row = self.view.rowAt(int(event.position().y())) if event.type() == QEvent.Type.MouseMove else -1
             if row != self.cells.hover:
@@ -322,15 +332,30 @@ class Table(QWidget):
                 self.cells.hover = row
         return False
 
+    def limit_height(self, container, extra=0):
+        # Leave short lists at their natural height. Longer lists scroll in the available space.
+        bar = self.view.horizontalScrollBar()
+
+        def resize():
+            rows = self.model.rowCount()
+            height = rows * self.view.verticalHeader().defaultSectionSize() if rows else 136
+            if bar.maximum():
+                height += bar.sizeHint().height()
+            container.setMaximumHeight(extra + self.view.horizontalHeader().height() + height)
+
+        bar.rangeChanged.connect(resize)
+        self.model.modelReset.connect(resize)
+        resize()
+
     def message(self, title, hint=""):
         self.model.replace([])
         set_mark(self.mark, self.symbol, "subtle", 24)
         self.caption.setText(title)
-        self.hint.setText(hint)
-        self.hint.setVisible(bool(hint) and self.view.viewport().height() >= 56)
+        self.empty.setToolTip(hint)
+        self.empty.setAccessibleDescription(hint)
         self.empty.show()
 
-    def show_rows(self, rows, title, hint):
+    def show_rows(self, rows, title, hint=""):
         if rows:
             self.empty.hide()
             self.model.replace(rows)
@@ -350,14 +375,18 @@ class Volume(QWidget):
         self.bars = False
 
     def set_data(self, data):
-        self.values = data["volume"] if data else []
-        if data:
-            self.start = local(data["start"])
+        values = data["volume"] if data else []
+        start = local(data["start"]) if data else None
+        if values == self.values and start == getattr(self, "start", None):
+            return
+        self.values, self.start = values, start
         if self.hover >= len(self.values):
             self.hover = -1
         self.update()
 
     def set_bars(self, bars):
+        if bars == self.bars:
+            return
         self.bars = bars
         self.update()
 

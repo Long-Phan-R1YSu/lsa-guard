@@ -3,6 +3,8 @@ from ctypes import wintypes
 import os
 import sys
 from datetime import datetime
+from math import ceil
+from time import monotonic
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile
 from PySide6.QtGui import QFont, QIcon
@@ -38,6 +40,7 @@ class Dashboard(QMainWindow):
         prefs = connection.preferences()
         lab = os.getenv("LSA_LAB_CIDR") or prefs.value("lab", "192.168.202.0/24")
         apply_theme(theme)
+        self.theme = theme
         self.setWindowTitle("LSA Guard")
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         logo = QIcon(APP_ICON)
@@ -48,6 +51,7 @@ class Dashboard(QMainWindow):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.refresh)
         self.updated = {}
+        self.endpoint_rows = None
         self.failures = 0
         self.current = ""
         self.compact = self.collapsed = False
@@ -132,7 +136,7 @@ class Dashboard(QMainWindow):
         body = QWidget()
         body.setObjectName("body")
         frame.addWidget(body, 1)
-        self.main_box = layout(body, gap=16)
+        self.main_box = layout(body, gap=13)
         header = layout(None, True, gap=10)
         self.title = label("", "title")
         self.last_update = label("", "small")
@@ -152,7 +156,7 @@ class Dashboard(QMainWindow):
         self.error = label("", "error")
         self.error.setWordWrap(True)
         alert.addWidget(self.error, 1)
-        alert.addWidget(button("Open settings", lambda: self.navigate("settings"), "link"))
+        alert.addWidget(button("Settings", lambda: self.navigate("settings"), "link"))
         self.main_box.addWidget(self.banner)
         self.banner.hide()
 
@@ -253,32 +257,52 @@ class Dashboard(QMainWindow):
             self.apply_size()
 
     def state(self, status, color):
+        if self.status.text() == status and self.status_color == color:
+            return
         self.status_color = color
         set_mark(self.dot, "dot", color, 10)
         self.status.setText(status)
         self.dot.setToolTip(f"{status}   {self.address.text()}")
 
     def navigate(self, key):
+        if self.current == key:
+            self.nav[key].setChecked(True)
+            return
+        name, route, interval = PAGES[key]
         self.timer.stop()
-        self.client.cancel("page")
+        if self.current:
+            previous = self.nav[self.current]
+            previous.setChecked(False)
+            set_icon(previous, self.current, "muted", 17)
+            if PAGES[self.current][1] != route:
+                self.client.cancel("page")
+        if self.current == "settings" and self.settings.token.echoMode() != QLineEdit.EchoMode.Password:
+            self.settings.toggle_token()
         self.current = key
         self.stack.setCurrentWidget(self.pages[key])
-        self.title.setText(PAGES[key][0])
-        for k, action in self.nav.items():
-            action.setChecked(k == key)
-            set_icon(action, k, "blue" if k == key else "muted", 17)
+        self.title.setText(name)
+        self.nav[key].setChecked(True)
+        set_icon(self.nav[key], key, "blue", 17)
         self.banner.hide()
-        self.last_update.setText(self.updated.get(key, ""))
-        self.reload.setEnabled(self.configured and not self.paused())
-        if key != "settings":
-            self.settings.token.setEchoMode(QLineEdit.EchoMode.Password)
-            self.settings.refresh_icons()
+        fetched, timestamp = self.updated.get(route, (0, ""))
+        self.last_update.setText(timestamp)
+        self.reload.setEnabled(self.configured and not self.paused() and "page" not in self.client.pending)
         if not self.configured:
             if key != "settings":
-                self.error.setText("Connect to the server to load monitoring data.")
+                self.error.setText("Server connection required.")
                 self.banner.show()
                 if key != "reports":
-                    self.pages[key].table.message("Not connected", "Enter the server address and token in Settings.")
+                    self.pages[key].table.message("Not connected")
+            return
+        if self.paused() or "page" in self.client.pending:
+            return
+        # Navigation reuses the last successful response only until the next scheduled refresh.
+        remaining = interval - (monotonic() - fetched)
+        if fetched and remaining > 0 and not self.failures:
+            if route == "/endpoints":
+                self.received(self.endpoint_rows, "", cached=True)
+            else:
+                self.timer.start(ceil(remaining * 1000))
             return
         self.refresh()
 
@@ -301,6 +325,7 @@ class Dashboard(QMainWindow):
         self.configured = True
         self.failures = 0
         self.updated.clear()
+        self.endpoint_rows = None
         self.state("Connecting…", "amber")
         return True
 
@@ -311,7 +336,9 @@ class Dashboard(QMainWindow):
         theme = form.theme.currentText()
         form.server.setText(self.client.server)
         form.message("")
-        apply_theme(theme)
+        if self.theme != theme:
+            apply_theme(theme)
+            self.theme = theme
         self.pages["live"].paused = False
         for key, page in self.pages.items():
             if key != "settings":
@@ -320,7 +347,8 @@ class Dashboard(QMainWindow):
                     page.table.message("Loading…")
                 if isinstance(page, Records):
                     page.search.clear()
-                    page.category.setCurrentIndex(0)
+                    if page.category is not None:
+                        page.category.setCurrentIndex(0)
                     page.choice.setCurrentIndex(0)
         self.icons()
         self.navigate("overview")
@@ -345,12 +373,14 @@ class Dashboard(QMainWindow):
             return
         self.timer.stop()
         self.reload.setEnabled(False)
-        if self.current not in self.updated:
+        route = PAGES[self.current][1]
+        if route not in self.updated:
             self.last_update.setText("Connecting…" if self.failures else "Loading…")
-        self.client.get("page", PAGES[self.current][1], self.received)
+        self.client.get("page", route, self.received)
 
-    def received(self, data, error):
+    def received(self, data, error, cached=False):
         key = self.current
+        route = PAGES[key][1]
         page = self.pages[key]
         self.reload.setEnabled(True)
         if not error and key != "settings" and data is not None:
@@ -359,29 +389,37 @@ class Dashboard(QMainWindow):
             except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                 error = "Unexpected server response. Check the server version."
         if error:
+            if route in self.updated:
+                self.updated[route] = (0, self.updated[route][1])
             self.failures = min(self.failures + 1, 4)
             delay = min(30, 2 ** self.failures)
             self.state("Disconnected", "red")
             if key == "settings":
                 self.settings.message(error, True)
             else:
-                self.error.setText(f"{error} Retrying automatically.")
+                self.error.setText(f"{error} Retrying…")
                 self.banner.show()
                 if key == "reports":
                     page.display(None)
-                elif key not in self.updated:
-                    page.table.message("Server unavailable", "Waiting to reconnect.")
-            self.last_update.setText(self.updated.get(key, "Disconnected"))
+                elif route not in self.updated or (key == "endpoints" and page.rows is None):
+                    page.table.message("Server unavailable")
+            self.last_update.setText(self.updated.get(route, (0, ""))[1])
         else:
             self.failures = 0
             self.state("Connected", "green")
             self.banner.hide()
+            if route == "/endpoints":
+                self.endpoint_rows = data
             if key == "settings" and self.settings.server.text() == self.client.server and self.settings.token.text() == self.client.token:
-                self.settings.message("Connected to the server.")
-            self.updated[key] = datetime.now().strftime("Updated %H:%M:%S")
-            self.last_update.setText(self.updated[key])
+                self.settings.message("")
             delay = PAGES[key][2]
-        self.timer.start(delay * 1000)
+            if cached:
+                delay = max(0, delay - (monotonic() - self.updated[route][0]))
+            else:
+                timestamp = datetime.now().strftime("Updated %H:%M:%S")
+                self.updated[route] = (monotonic(), timestamp)
+                self.last_update.setText(timestamp)
+        self.timer.start(max(1, ceil(delay * 1000)))
 
     def open_record(self, row):
         if self.dialog:

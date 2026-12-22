@@ -13,14 +13,14 @@ class Reports(QWidget):
         super().__init__()
         self.client = client
         self.ready = False
-        outer = layout(self, gap=14)
+        outer = layout(self, gap=10)
         scope = panel()
         outer.addWidget(scope)
-        box = layout(scope, margins=(18, 15, 18, 15))
+        box = layout(scope, margins=(18, 16, 18, 16), gap=12)
         header = layout(None, True, gap=9)
         self.funnel = label()
         header.addWidget(self.funnel)
-        header.addWidget(label("Report filters", "section"))
+        header.addWidget(label("Filters", "section"))
         header.addStretch()
         box.addLayout(header)
         today = QDateTime.currentDateTimeUtc().date()
@@ -28,44 +28,41 @@ class Reports(QWidget):
         for editor in (self.start, self.end):
             editor.setCalendarPopup(True)
             editor.setDisplayFormat("dd MMM yyyy")
+            editor.setToolTip("Both dates are included. Exports use UTC.")
         self.host = Combo(["All endpoints"])
         self.category = Combo(["All categories", "LSASS", "SAM", "NTLM"])
         fields = layout(None, True)
-        for title, widget in (("Endpoint", self.host), ("Detection category", self.category),
+        for title, widget in (("Endpoint", self.host), ("Category", self.category),
                               ("From (UTC)", self.start), ("Through (UTC)", self.end)):
             field = layout(None, gap=6)
             field.addWidget(label(title, "label"))
             field.addWidget(widget)
             fields.addLayout(field, 1)
         box.addLayout(fields)
-        box.addWidget(label("Exports include both dates and all matching records.", "small"))
-
-        exports = panel()
-        outer.addWidget(exports)
-        box = layout(exports, margins=(18, 16, 18, 16), gap=15)
+        box.addWidget(line())
         self.buttons = []
         self.marks = []
         for name, text, kind in (
             ("Security report", "Endpoint details, latest protection, performance, detections and evidence.", "summary.pdf"),
             ("Events", "A category limits this export to events linked to matching detections.", "events.csv"),
-            ("Detections", "Alerts first seen in the date range, with severity, reason and MITRE mapping.", "detections.csv"),
+            ("Detections", "Detections first seen in the date range, including severity, reason and MITRE ATT&CK.", "detections.csv"),
         ):
-            if self.buttons:
-                box.addWidget(line())
-            row = layout(None, True, gap=13)
+            row = layout(None, True, gap=10)
             mark = label()
             row.addWidget(mark)
             self.marks.append(mark)
-            info = layout(None, gap=3)
-            info.addWidget(label(name, "label"))
-            caption = label(text, "small")
-            caption.setWordWrap(True)
-            info.addWidget(caption)
-            row.addLayout(info, 1)
+            title = label(name, "label")
+            title.setToolTip(text)
+            row.addWidget(title, 1)
+            if kind == "events.csv":
+                self.category.currentIndexChanged.connect(
+                    lambda index, field=title: field.setText("Linked events" if index else "Events"))
             pdf = kind.endswith(".pdf")
             action = button("Export PDF" if pdf else "Export CSV",
                             lambda checked=False, k=kind: self.export(k), "primary" if pdf else "")
             action.setFixedWidth(124)
+            action.setToolTip(text)
+            action.setAccessibleName(f"Export {name.lower()} as {'PDF' if pdf else 'CSV'}")
             action.setEnabled(False)
             self.buttons.append(action)
             row.addWidget(action)
@@ -86,19 +83,13 @@ class Reports(QWidget):
         self.ready = data is not None
         if not self.ready:
             self.note.clear()
-        hosts = [row["hostname"] for row in data or []]
-        if hosts != [self.host.itemText(i) for i in range(1, self.host.count())]:
-            selected = self.host.currentText()
-            self.host.clear()
-            self.host.addItems(["All endpoints", *hosts])
-            if selected in hosts:
-                self.host.setCurrentText(selected)
+        self.host.set_endpoints([row["hostname"] for row in data or []])
         for action in self.buttons:
             action.setEnabled(self.ready and "export" not in self.client.pending)
 
     def export(self, kind):
         if self.start.date() > self.end.date():
-            self.finished(None, "Choose a start date on or before the end date.")
+            self.finished(None, "Start date must precede or match the end date.")
             return
         params = {"start": self.start.date().toString("yyyy-MM-dd"),
                   "end": self.end.date().toString("yyyy-MM-dd")}
