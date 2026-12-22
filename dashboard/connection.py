@@ -109,6 +109,12 @@ class Client(QObject):
             reply.abort()
 
     def get(self, key, route, callback, destination=None):
+        self._request(key, route, callback, destination)
+
+    def clear_events(self, callback):
+        self._request("clear", "/events", callback, delete=True)
+
+    def _request(self, key, route, callback, destination=None, *, delete=False):
         if key in self.pending:
             return
         output = QSaveFile(destination) if destination else None
@@ -118,11 +124,11 @@ class Client(QObject):
         req = QNetworkRequest(QUrl(f"http://{self.server}{route}"))
         req.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
                          QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
-        req.setTransferTimeout(120000 if destination else 5000)
+        req.setTransferTimeout(120000 if destination else 30000 if delete else 5000)
         req.setRawHeader(b"Authorization", b"Bearer " + self.token.encode("ascii"))
-        if route == "/events" and self.etag:
+        if not delete and route == "/events" and self.etag:
             req.setRawHeader(b"If-None-Match", self.etag)
-        reply = self.manager.get(req)
+        reply = self.manager.deleteResource(req) if delete else self.manager.get(req)
         self.pending[key] = reply
 
         def drain():
@@ -143,14 +149,14 @@ class Client(QObject):
                 return
             del self.pending[key]
             status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-            if status == 304 and route == "/events":
+            if status == 304 and route == "/events" and not delete:
                 callback(None, "")
                 return
             if status != 200:
                 if output is not None:
                     output.cancelWriting()
                 message = {401: "Authentication failed. Check your token.",
-                           403: "Access denied. Check the lab subnet.",
+                           403: "Only the server host can clear events." if delete else "Access denied. Check the lab subnet.",
                            404: "Resource unavailable. Check the server version."}
                 callback(None, message.get(status, f"Server error (HTTP {status})." if status
                                            else "Cannot reach the server. Check the address and connection."))
@@ -171,7 +177,9 @@ class Client(QObject):
             except (ValueError, UnicodeError):
                 callback(None, "The server returned an invalid response.")
                 return
-            if route == "/events":
+            if delete:
+                self.etag = b""
+            elif route == "/events":
                 self.etag = bytes(reply.rawHeader("ETag"))
             callback(data, "")
 

@@ -4,12 +4,12 @@ from html import escape
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QLineEdit, QSizePolicy, QTextEdit, QWidget,
+    QBoxLayout, QDialog, QLineEdit, QSizePolicy, QTextEdit, QToolButton, QWidget,
 )
 
-from style import C, icon, set_icon, set_mark, style_evidence, ui_font
+from style import C, icon, set_mark, style_evidence, ui_font
 from widgets import (
-    ALERTS, ENDPOINTS, EVENTS, Check, Combo, Table, Volume, activity, button, channel, label,
+    ALERTS, ENDPOINTS, EVENTS, Check, Combo, IconButton, Table, Volume, activity, button, channel, label,
     layout, line, local, measurement, panel,
 )
 
@@ -27,6 +27,7 @@ class Overview(QWidget):
             group = layout(None, gap=2)
             header = layout(None, True, gap=8)
             mark = label()
+            mark.setToolTip(name)
             header.addWidget(mark)
             header.addWidget(label(name, "muted"))
             header.addStretch()
@@ -46,42 +47,35 @@ class Overview(QWidget):
         graph.setMaximumHeight(240)
         box.addWidget(graph, 2)
         content = layout(graph, margins=(18, 11, 18, 13), gap=10)
-        header = layout(None, True, gap=10)
+        header = layout(None, True, gap=8)
         header.addWidget(label("Events per minute", "section"))
         self.total = label("", "small")
         header.addWidget(self.total)
         header.addStretch()
         self.clock = label()
+        self.clock.setToolTip("Last 30 minutes")
         header.addWidget(self.clock)
         header.addWidget(label("Last 30 min", "small"))
         header.addSpacing(4)
-        switch = panel()
-        switch.setObjectName("switch")
-        options = layout(switch, True, (2, 2, 2, 2), 2)
         self.chart = Volume()
         self.modes = []
         for glyph, title in (("line", "Line chart"), ("bars", "Bar chart")):
-            action = button("", lambda checked=False, g=glyph: self.chart.set_bars(g == "bars"), "segment")
-            action.setToolTip(title)
-            action.setAccessibleName(title)
-            action.setFixedSize(30, 26)
+            action = IconButton(glyph, title, lambda checked=False, g=glyph: self.chart.set_bars(g == "bars"))
             action.setCheckable(True)
             action.setAutoExclusive(True)
-            options.addWidget(action)
+            header.addWidget(action)
             action.setChecked(glyph == "line")
             self.modes.append((action, glyph))
-        header.addWidget(switch)
         content.addLayout(header)
         content.addWidget(self.chart, 1)
         self.recent = panel()
         box.addWidget(self.recent, 3)
         box.addStretch()
         content = layout(self.recent, margins=(0, 0, 0, 4), gap=0)
-        header = layout(None, True, (17, 8, 10, 8))
+        header = layout(None, True, (17, 5, 10, 5), 8)
         header.addWidget(label("Recent events", "section"))
         header.addStretch()
-        self.more = button("Live Events", view_events, "link")
-        self.more.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.more = IconButton("arrow", "Open live events", view_events)
         header.addWidget(self.more)
         content.addLayout(header)
         self.table = Table(EVENTS, open_record)
@@ -93,9 +87,6 @@ class Overview(QWidget):
         for mark, glyph, _, _ in self.metrics:
             set_mark(mark, glyph)
         set_mark(self.clock, "clock", "subtle", 14)
-        set_icon(self.more, "arrow", "blue", 14)
-        for action, glyph in self.modes:
-            set_icon(action, glyph, "text", 15)
 
     def display(self, data):
         if data is not None and data == self.last_data:
@@ -179,7 +170,7 @@ def live_activity(row):
 
 
 class Records(QWidget):
-    def __init__(self, kind, opened, pause):
+    def __init__(self, kind, opened, pause, clear_events):
         super().__init__()
         self.kind = kind
         self.rows = None
@@ -196,6 +187,9 @@ class Records(QWidget):
         toolbar = layout(None, True, gap=8)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
+        for clear in self.search.findChildren(QToolButton):
+            clear.setToolTip("Clear search")
+            clear.setAccessibleName("Clear search")
         self.search.setPlaceholderText("Search")
         self.search.setToolTip({"endpoints": "Search endpoint details", "live": "Search events, IDs and fields",
                                 "detections": "Search detections"}[kind])
@@ -203,12 +197,18 @@ class Records(QWidget):
         self.search.setMinimumWidth(140)
         self.search.setMaximumWidth(340)
         self.search_icon = self.search.addAction(icon("search", "subtle", 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.search_icon.setToolTip(self.search.toolTip())
         toolbar.addWidget(self.search, 3)
         self.count = label("", "small")
         self.count.setToolTip("Select a row for details." if kind == "endpoints" else
                               "Showing recent records. Select a row for details.")
         toolbar.addWidget(self.count)
         toolbar.addStretch(1)
+        if kind == "live":
+            self.live_toolbar = layout(None, True, gap=8)
+            self.live_toolbar.addLayout(toolbar)
+            toolbar = layout(None, True, gap=8)
+            self.live_toolbar.addLayout(toolbar)
         self.host = Combo(["All endpoints"]) if kind != "endpoints" else None
         self.category = Combo(["All categories", "LSASS", "SAM", "NTLM"]) if kind == "detections" else None
         if kind == "live":
@@ -229,21 +229,32 @@ class Records(QWidget):
             self.host.setMinimumWidth(116)
             self.choice.setMinimumWidth(121)
             self.search.setMinimumWidth(90)
-            self.pause_button = button("Pause", pause)
+            self.pause_button = IconButton("pause", "Pause live events", pause)
             self.pause_button.setEnabled(False)
             toolbar.addWidget(self.pause_button)
-        box.addLayout(toolbar)
+            self.clear_button = IconButton("trash", "Clear all events and detections", clear_events)
+            self.clear_button.setEnabled(False)
+            toolbar.addWidget(self.clear_button)
+        box.addLayout(self.live_toolbar if kind == "live" else toolbar)
         self.table = Table(columns, opened, kind, min_flex=125 if kind == "endpoints" else 154)
         self.table.limit_height(self.table)
         box.addWidget(self.table, 1)
         box.addStretch()
         self.search.textChanged.connect(self.filter)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.kind == "live":
+            self.live_toolbar.setDirection(QBoxLayout.Direction.TopToBottom if self.width() < 800
+                                           else QBoxLayout.Direction.LeftToRight)
+
     def refresh_icons(self):
         self.search_icon.setIcon(icon("search", "subtle", 16))
         if self.kind == "live":
-            self.pause_button.setText("Resume" if self.paused else "Pause")
-            set_icon(self.pause_button, "play" if self.paused else "pause", "muted", 14)
+            if self.paused:
+                self.pause_button.set_action("play", "Resume live events")
+            else:
+                self.pause_button.set_action("pause", "Pause live events")
 
     def display(self, data):
         if self.rows == data and data is not None:
@@ -252,6 +263,7 @@ class Records(QWidget):
         self.terms = None
         if self.kind == "live":
             self.pause_button.setEnabled(data is not None)
+            self.clear_button.setEnabled(bool(data))
         if self.host is not None:
             self.host.set_endpoints(sorted({r["hostname"] for r in data or []}, key=str.casefold))
         if data is None:
@@ -304,6 +316,7 @@ class Settings(QWidget):
         box = layout(frame, margins=(18, 16, 18, 16), gap=12)
         header = layout(None, True, gap=9)
         self.server_icon = label()
+        self.server_icon.setToolTip("Server connection")
         header.addWidget(self.server_icon)
         header.addWidget(label("Connection", "section"))
         header.addStretch()
@@ -338,6 +351,7 @@ class Settings(QWidget):
         box.addWidget(line())
         theme_row = layout(None, True, gap=9)
         self.theme_icon = label()
+        self.theme_icon.setToolTip("Dashboard theme")
         theme_row.addWidget(self.theme_icon)
         theme_row.addWidget(label("Theme", "section"))
         theme_row.addStretch()
@@ -365,7 +379,7 @@ class Settings(QWidget):
         hidden = self.token.echoMode() == QLineEdit.EchoMode.Password
         set_mark(self.server_icon, "server", size=17)
         set_mark(self.theme_icon, "sun" if self.theme.currentText() == "Light" else "theme", size=17)
-        self.eye.setIcon(icon("eye" if hidden else "hide"))
+        self.eye.setIcon(icon("eye" if hidden else "hide", size=16))
         self.eye.setToolTip("Show token" if hidden else "Hide token")
 
     def message(self, text, error=False):
@@ -407,7 +421,7 @@ class Details(QDialog):
         self.text.setReadOnly(True)
         self.text.setPlainText("Loading evidence…")
         box.addWidget(self.text, 1)
-        self.footer = layout(None, True)
+        self.footer = layout(None, True, gap=8)
         self.footer.addStretch()
         self.footer.addWidget(button("Close", self.accept))
         box.addLayout(self.footer)
@@ -418,8 +432,8 @@ class Details(QDialog):
         end = min(total, offset + self.page_size)
         if total > self.page_size:
             if not hasattr(self, "previous"):
-                self.previous = button("Previous", lambda: self.evidence_page(self.offset - self.page_size))
-                self.next = button("Next", lambda: self.evidence_page(self.offset + self.page_size))
+                self.previous = IconButton("previous", "Previous page", lambda: self.evidence_page(self.offset - self.page_size))
+                self.next = IconButton("next", "Next page", lambda: self.evidence_page(self.offset + self.page_size))
                 self.range = label("", "muted")
                 for i, widget in enumerate((self.previous, self.range, self.next)):
                     self.footer.insertWidget(i, widget)

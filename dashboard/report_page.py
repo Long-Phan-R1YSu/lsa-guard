@@ -4,8 +4,8 @@ from urllib.parse import urlencode
 from PySide6.QtCore import QDateTime
 from PySide6.QtWidgets import QFileDialog, QWidget
 
-from style import C, set_icon, set_mark
-from widgets import Combo, DateField, button, label, layout, line, panel
+from style import C, set_mark
+from widgets import Combo, DateField, IconButton, label, layout, line, panel
 
 
 class Reports(QWidget):
@@ -19,6 +19,7 @@ class Reports(QWidget):
         box = layout(scope, margins=(18, 16, 18, 16), gap=12)
         header = layout(None, True, gap=9)
         self.funnel = label()
+        self.funnel.setToolTip("Report filters")
         header.addWidget(self.funnel)
         header.addWidget(label("Filters", "section"))
         header.addStretch()
@@ -47,8 +48,9 @@ class Reports(QWidget):
             ("Events", "A category limits this export to events linked to matching detections.", "events.csv"),
             ("Detections", "Detections first seen in the date range, including severity, reason and MITRE ATT&CK.", "detections.csv"),
         ):
-            row = layout(None, True, gap=10)
+            row = layout(None, True, gap=8)
             mark = label()
+            mark.setToolTip(name)
             row.addWidget(mark)
             self.marks.append(mark)
             title = label(name, "label")
@@ -57,12 +59,10 @@ class Reports(QWidget):
             if kind == "events.csv":
                 self.category.currentIndexChanged.connect(
                     lambda index, field=title: field.setText("Linked events" if index else "Events"))
-            pdf = kind.endswith(".pdf")
-            action = button("Export PDF" if pdf else "Export CSV",
-                            lambda checked=False, k=kind: self.export(k), "primary" if pdf else "")
-            action.setFixedWidth(124)
-            action.setToolTip(text)
-            action.setAccessibleName(f"Export {name.lower()} as {'PDF' if pdf else 'CSV'}")
+            extension = kind.rsplit(".", 1)[1].upper()
+            row.addWidget(label(extension, "small"))
+            action = IconButton("download", f"Export {name.lower()} as {extension}",
+                                lambda checked=False, k=kind: self.export(k))
             action.setEnabled(False)
             self.buttons.append(action)
             row.addWidget(action)
@@ -74,9 +74,8 @@ class Reports(QWidget):
 
     def refresh_icons(self):
         set_mark(self.funnel, "filter", size=17)
-        for mark, action, glyph in zip(self.marks, self.buttons, ("reports", "file", "detections")):
+        for mark, glyph in zip(self.marks, ("reports", "file", "detections")):
             set_mark(mark, glyph, size=19)
-            set_icon(action, "download", "white" if action.objectName() == "primary" else "muted", 15)
         self.note.setStyleSheet("")
 
     def display(self, data):

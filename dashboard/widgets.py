@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QPushButton, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget,
 )
 
-from style import C, icon, set_mark, ui_font
+from style import C, icon, set_icon, set_mark, ui_font
 
 
 def layout(parent, horizontal=False, margins=(0, 0, 0, 0), gap=12):
@@ -50,6 +50,32 @@ def button(text, action, role=""):
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
     widget.clicked.connect(action)
     return widget
+
+
+class IconButton(QPushButton):
+    def __init__(self, glyph, hint, action):
+        super().__init__()
+        self.setObjectName("tool")
+        self.setFixedSize(32, 32)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.set_action(glyph, hint)
+        self.clicked.connect(action)
+        self.toggled.connect(self.refresh_icon)
+
+    def set_action(self, glyph, hint):
+        self.glyph = glyph
+        self.setToolTip(hint)
+        self.setAccessibleName(hint)
+        self.refresh_icon()
+
+    def refresh_icon(self):
+        tone = "red" if self.glyph == "trash" else "blue" if self.isChecked() else "muted"
+        set_icon(self, self.glyph, tone, 16)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "glyph"):
+            self.refresh_icon()
 
 
 class Check(QCheckBox):

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from style import C, icon, set_mark, ui_font
-from widgets import Cells, Table, button, label, layout, local, panel, stamp
+from widgets import Cells, IconButton, Table, label, layout, local, panel, stamp
 
 
 def state(row, key):
@@ -263,6 +263,7 @@ class Disclosure(QFrame):
 
     def expand(self, opened):
         self.raw.setVisible(opened)
+        self.toggle.setToolTip("Collapse details" if opened else "Expand details")
         set_mark(self.chevron, "down" if opened else "next", "subtle", 14)
 
 
@@ -272,7 +273,6 @@ class CheckRow(Disclosure):
         super().__init__(name, symbol, value)
         self.symbol, self.value = symbol, value
         self.key, self.config = key, config
-        self.toggle.setToolTip("Show or hide technical evidence")
         self.fields = {}
         self.readings = None
 
@@ -358,6 +358,7 @@ class Protection(QWidget):
             if self.metrics:
                 metrics.addStretch()
             mark, value = label(), label("—", "section")
+            mark.setToolTip(name)
             metrics.addWidget(mark)
             metrics.addWidget(label(name, "muted"))
             metrics.addWidget(value)
@@ -397,6 +398,7 @@ class Protection(QWidget):
         body = layout(self.detail, margins=(15, 17, 15, 12), gap=0)
         header = layout(None, True, (6, 0, 6, 0), 8)
         self.mark, self.host = label(), label("", "section")
+        self.mark.setToolTip("Selected endpoint")
         self.host.setStyleSheet("font-size: 16px; font-weight: 600")
         self.host.setWordWrap(True)
         header.addWidget(self.mark)
@@ -419,11 +421,11 @@ class Protection(QWidget):
         self.checks = QWidget()
         body.addWidget(self.checks)
         checks = layout(self.checks, gap=0)
-        controls = layout(None, True, (6, 4, 0, 4), 6)
+        controls = layout(None, True, (6, 4, 0, 4), 8)
         self.check_title = label("", "section")
         controls.addWidget(self.check_title)
         controls.addStretch()
-        self.expand_all = button("Show evidence", self.toggle_all, "link")
+        self.expand_all = IconButton("expand", "Show all evidence", self.toggle_all)
         controls.addWidget(self.expand_all)
         checks.addLayout(controls)
         self.components = [CheckRow(*check) for check in CHECKS]
@@ -505,7 +507,10 @@ class Protection(QWidget):
 
     def update_action(self):
         opened = all(item.toggle.isChecked() for item in self.components)
-        self.expand_all.setText("Hide evidence" if opened else "Show evidence")
+        if opened:
+            self.expand_all.set_action("collapse", "Hide all evidence")
+        else:
+            self.expand_all.set_action("expand", "Show all evidence")
 
     def render_selection(self):
         row = self.selected

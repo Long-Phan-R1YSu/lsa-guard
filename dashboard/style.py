@@ -32,6 +32,10 @@ PATHS = {
     "bars": "M4 20v-7 M12 20V4 M20 20V9",
     "arrow": "M4 12h16 M14 6l6 6-6 6",
     "download": "M12 3v12 M7 10l5 5 5-5 M3 15v4q0 2 2 2h14q2 0 2-2v-4",
+    "trash": "M3 6h18 M9 6V4q0-1 1-1h4q1 0 1 1v2 M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14 M10 10v7 M14 10v7",
+    "previous": "M15 6l-6 6 6 6",
+    "expand": "M7 9l5-5 5 5 M7 15l5 5 5-5",
+    "collapse": "M7 4l5 5 5-5 M7 20l5-5 5 5",
     "file": "M6 2h8l6 6v12q0 2-2 2H6q-2 0-2-2V4q0-2 2-2z M14 2v6h6 M8 12h8 M8 16h6",
     "filter": "M3 5h18 M6 12h12 M9 19h6",
     "check": "M4 12l5 5L20 6",
@@ -149,14 +153,13 @@ def apply_theme(theme):
     QPushButton#nav:hover, QPushButton#nav:focus { background: %(hover)s; color: %(text)s; }
     QPushButton#nav:checked { background: %(active)s; color: %(blue)s; font-weight: 600; }
     QPushButton#nav[compact="true"] { text-align: center; padding: 0; }
-    QPushButton#link, QPushButton#ghost, QPushButton#segment {
-        border: none; padding: 0 6px; background: transparent; color: %(muted)s;
-        min-height: 26px; font-size: 12px; border-radius: 4px; }
-    QPushButton#link { color: %(blue)s; }
-    QPushButton#link:hover, QPushButton#ghost:hover, QPushButton#segment:hover,
-    QPushButton#link:focus, QPushButton#ghost:focus { background: %(hover)s; }
-    #switch { background: %(bg)s; border-radius: 6px; }
-    QPushButton#segment:checked { background: %(edge)s; color: %(text)s; }
+    QPushButton#tool { padding: 0; min-height: 0; background: %(field)s;
+        border: 1px solid %(line)s; border-radius: 6px; }
+    QPushButton#tool:hover { background: %(hover)s; border-color: %(edge)s; }
+    QPushButton#tool:checked { background: %(active)s; border-color: %(edge)s; }
+    QPushButton#tool:pressed { background: %(active)s; border-color: %(bars)s; }
+    QPushButton#tool:focus { border-color: %(bars)s; }
+    QPushButton#tool:disabled { background: transparent; border-color: %(line)s; }
     QPushButton#primary { color: white; background: %(button)s; border: 1px solid %(button)s;
         padding: 0 14px; font-weight: 600; }
     QPushButton#primary:hover { background: %(pressed)s; }

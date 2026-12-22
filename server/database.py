@@ -234,11 +234,19 @@ def overview():
         }
 
 
+def clear_events():
+    with connect() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM alert_events")
+        db.execute("DELETE FROM alerts")
+        db.execute("DELETE FROM events")
+
+
 def event_feed(limit, previous, instance):
     with connect() as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
-        # Events are append-only. Skip JSON decoding and transfer on idle polls.
+        # The server rotates the instance tag whenever history is cleared.
         count = db.execute("SELECT count(*) FROM events").fetchone()[0]
         tag = f'"{instance}-{limit}-{count}"'
         return tag, None if previous == tag else latest(db, limit)

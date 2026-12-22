@@ -8,7 +8,7 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QMainWindow, QPushButton, QStackedWidget, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget, QWidget
 
 import connection
 from backend import Backend, ROOT
@@ -16,7 +16,7 @@ from pages import Details, Overview, Records, Settings
 from protection import Protection
 from report_page import Reports
 from style import apply_theme, icon, set_icon, set_mark, ui_font
-from widgets import button, label, layout, line
+from widgets import IconButton, button, label, layout, line
 
 
 APP_ICON = str(ROOT / "assets/lsa-guard.ico")
@@ -69,12 +69,12 @@ class Dashboard(QMainWindow):
         bar = layout(self.titlebar, True, (16, 0, 0, 0), 0)
         logo = label()
         logo.setPixmap(self.windowIcon().pixmap(QSize(22, 22), self.devicePixelRatioF()))
+        logo.setToolTip("LSA Guard")
         bar.addWidget(logo)
         bar.addSpacing(9)
         bar.addWidget(label("LSA Guard", "brand"))
         bar.addSpacing(24)
-        self.toggle = button("", self.toggle_sidebar, "ghost")
-        self.toggle.setFixedSize(28, 27)
+        self.toggle = IconButton("sidebar", "Collapse sidebar", self.toggle_sidebar)
         bar.addWidget(self.toggle)
         bar.addStretch()
         self.address = label("", "small")
@@ -137,14 +137,11 @@ class Dashboard(QMainWindow):
         body.setObjectName("body")
         frame.addWidget(body, 1)
         self.main_box = layout(body, gap=13)
-        header = layout(None, True, gap=10)
+        header = layout(None, True, gap=8)
         self.title = label("", "title")
         self.last_update = label("", "small")
-        self.reload = button("", self.refresh)
-        self.reload.setToolTip("Refresh now (F5)")
+        self.reload = IconButton("refresh", "Refresh (F5)", self.refresh)
         self.reload.setShortcut("F5")
-        self.reload.setAccessibleName("Refresh now")
-        self.reload.setFixedSize(32, 32)
         header.addWidget(self.title)
         header.addStretch()
         header.addWidget(self.last_update)
@@ -156,7 +153,7 @@ class Dashboard(QMainWindow):
         self.error = label("", "error")
         self.error.setWordWrap(True)
         alert.addWidget(self.error, 1)
-        alert.addWidget(button("Settings", lambda: self.navigate("settings"), "link"))
+        alert.addWidget(IconButton("settings", "Open settings", lambda: self.navigate("settings")))
         self.main_box.addWidget(self.banner)
         self.banner.hide()
 
@@ -167,7 +164,7 @@ class Dashboard(QMainWindow):
         self.pages["protection"] = Protection()
         self.pages["reports"] = Reports(self.client)
         for kind in ("endpoints", "live", "detections"):
-            self.pages[kind] = Records(kind, self.open_record, self.pause)
+            self.pages[kind] = Records(kind, self.open_record, self.pause, self.clear_events)
         self.pages["settings"] = self.settings
         for page in self.pages.values():
             self.stack.addWidget(page)
@@ -229,8 +226,6 @@ class Dashboard(QMainWindow):
 
     def icons(self):
         set_mark(self.dot, "dot", self.status_color, 10)
-        set_icon(self.toggle, "sidebar", size=16)
-        set_icon(self.reload, "refresh", size=15)
         for key, page in self.pages.items():
             page.refresh_icons()
             set_icon(self.nav[key], key, "blue" if key == self.current else "muted", 17)
@@ -368,6 +363,47 @@ class Dashboard(QMainWindow):
         else:
             self.refresh()
 
+    def clear_events(self):
+        dialog = QMessageBox(self)
+        dialog.setOption(QMessageBox.Option.DontUseNativeDialog)
+        dialog.setWindowTitle("Clear events")
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setText("Permanently delete all stored events and related detections?")
+        dialog.setInformativeText(
+            f"This clears every endpoint and date on {self.client.server}, including detection evidence. "
+            "Filters do not limit deletion.\n\nWindows Event Logs and Sysmon logs are unchanged.")
+        cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        confirm = dialog.addButton("Clear events", QMessageBox.ButtonRole.DestructiveRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() != confirm:
+            return
+        self.timer.stop()
+        self.client.cancel("page")
+        self.banner.hide()
+        self.sidebar.setEnabled(False)
+        self.stack.setEnabled(False)
+        self.reload.setEnabled(False)
+        self.last_update.setText("Clearing…")
+        self.client.clear_events(self.events_cleared)
+
+    def events_cleared(self, overview, error):
+        self.sidebar.setEnabled(True)
+        self.stack.setEnabled(True)
+        self.reload.setEnabled(not self.paused())
+        if error:
+            self.last_update.setText(self.updated.get("/events", (0, ""))[1])
+            QMessageBox.warning(self, "Could not confirm deletion", error)
+        else:
+            for key in ("overview", "live", "detections"):
+                self.updated.pop(PAGES[key][1], None)
+            self.pages["live"].display([])
+            self.pages["detections"].display([])
+            self.pages["overview"].display(overview)
+            self.last_update.setText("Events cleared")
+        self.refresh()
+
     def refresh(self):
         if not self.configured or self.paused() or "page" in self.client.pending:
             return
@@ -443,6 +479,7 @@ class Dashboard(QMainWindow):
         self.client.cancel("page")
         self.client.cancel("detail")
         self.client.cancel("export")
+        self.client.cancel("clear")
         super().closeEvent(event)
 
 

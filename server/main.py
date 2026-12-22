@@ -221,6 +221,17 @@ def ingest(data: EventBatch):
         raise HTTPException(status_code=404, detail="Register this endpoint first")
 
 
+@app.delete("/events")
+def clear_events(request: Request):
+    global instance
+    # The dashboard connects to our bound IP. Uvicorn ignores proxy headers.
+    if request.client.host != host:
+        raise HTTPException(status_code=403, detail="Only the server host can clear events")
+    database.clear_events()
+    instance = secrets.token_hex(8)
+    return database.overview()
+
+
 @app.get("/endpoints/{hostname}/events")
 def recent_events(hostname: str, limit: int = Query(default=50, ge=1, le=200)):
     return database.recent_events(hostname, limit)
