@@ -4,11 +4,11 @@ from math import ceil
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (
-    QFrame, QPushButton, QScrollArea, QSizePolicy, QStyle, QTextEdit, QWidget,
+    QFrame, QPushButton, QScrollArea, QSizePolicy, QTextEdit, QWidget,
 )
 
-from style import C, CONTROL_RADIUS, icon, set_mark, tint, ui_font
-from widgets import Cells, IconButton, Table, label, layout, local, panel, stamp
+from style import C, SEVERITY_TONES, icon, set_mark, set_tone, ui_font
+from widgets import Cells, IconButton, Table, label, layout, local, stamp
 
 
 def state(row, key):
@@ -90,10 +90,10 @@ COLUMNS = [
     ("Review", 91, priority),
 ]
 TONES = {
-    "Current": "green", "Stale": "amber", "Awaiting": "subtle", "High": "red",
-    "Medium": "amber", "Low": "amber", "Verify": "muted", "Unknown": "subtle",
-    "Active": "green", "Required": "green", "Disabled": "red", "Optional": "amber",
-    "Configured": "muted",
+    **SEVERITY_TONES, "Current": "success", "Stale": "warning", "Awaiting": "muted",
+    "Verify": "secondary", "Unknown": "muted",
+    "Active": "success", "Required": "success", "Disabled": "critical", "Optional": "warning",
+    "Configured": "secondary",
 }
 
 
@@ -101,19 +101,14 @@ class EndpointCells(Cells):
     def paint(self, painter, option, index):
         row = index.model().items[index.row()]
         text, col = index.data(), index.column()
-        selected = option.state & QStyle.StateFlag.State_Selected
-        background = "active" if selected else "hover" if self.hover == index.row() else "panel"
         painter.save()
-        painter.setClipRect(option.rect)
-        painter.fillRect(option.rect, QColor(C[background]))
-        if selected and col == 0:
-            painter.fillRect(option.rect.x(), option.rect.y() + 6, 2, option.rect.height() - 12, QColor(C["bars"]))
+        self.row_background(painter, option, index)
         rect = option.rect.adjusted(12, 0, -4, 0)
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         font = QFont(option.font)
         font.setWeight(QFont.Weight.Medium)
         note = ""
-        tone = "text" if col == 0 else TONES.get(text, "muted")
+        tone = "text" if col == 0 else TONES.get(text, "secondary")
         if col == 0:
             note = row["status"].title()
         elif col == 1 and row["assessed_at"]:
@@ -128,10 +123,10 @@ class EndpointCells(Cells):
             font.setPixelSize(12)
             font.setWeight(QFont.Weight.Normal)
             painter.setFont(font)
-            painter.setPen(QColor(C["muted"]))
+            painter.setPen(QColor(C["secondary"]))
             bottom = rect.adjusted(0, 19, 0, 0)
             if col == 0:
-                color = "green" if row["status"] == "online" else "subtle"
+                color = "success" if row["status"] == "online" else "muted"
                 icon("dot", color, 9).paint(painter, bottom.x(), bottom.center().y() - 4, 9, 9)
                 bottom.adjust(13, 0, 0, 0)
             painter.drawText(bottom, align, note)
@@ -144,9 +139,8 @@ class FleetTable(Table):
         self.cells = EndpointCells(self.view, ())
         self.view.setItemDelegate(self.cells)
         self.view.verticalHeader().setDefaultSectionSize(52)
-        self.view.horizontalHeader().setStyleSheet(
-            "QHeaderView::section {padding: 0 4px 0 12px; border: none; font-size: 12px;}")
-        self.setFixedHeight(170)
+        self.header.setObjectName("fleetHeader")
+        self.setFixedHeight(self.header.height() + self.empty_height)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -154,7 +148,7 @@ class FleetTable(Table):
 
     def display(self, rows):
         self.show_rows(rows, "No endpoints", "Start an agent to receive protection assessments.")
-        self.setFixedHeight(self.header_height() + 52 * min(len(rows), 5) if rows else 170)
+        self.setFixedHeight(self.header.height() + (52 * min(len(rows), 5) if rows else self.empty_height))
 
 
 class Evidence(QTextEdit):
@@ -264,7 +258,7 @@ class Disclosure(QFrame):
     def expand(self, opened):
         self.raw.setVisible(opened)
         self.toggle.setToolTip("Collapse details" if opened else "Expand details")
-        set_mark(self.chevron, "down" if opened else "next", "subtle", 14)
+        set_mark(self.chevron, "down" if opened else "next", "muted", 14)
 
 
 class CheckRow(Disclosure):
@@ -295,7 +289,7 @@ class CheckRow(Disclosure):
         self.symbol.value = value
         self.symbol.update()
         self.value.setText(value)
-        self.value.setStyleSheet(f"color: {C[TONES[value]]}")
+        set_tone(self.value, TONES[value])
         self.readings = row["checks"]
         self.toggle.setAccessibleName(f"{self.title.text()}, {value}, technical evidence")
         self.expand(self.toggle.isChecked())
@@ -307,19 +301,18 @@ class CheckRow(Disclosure):
             if self.config:
                 config = self.readings[self.config]["state"].title()
                 self.policy.setText(f"{SOURCES[self.config]}  ·  {config}")
-                self.policy.setStyleSheet(f"color: {C['red' if config == 'Disabled' else 'subtle']}")
+                set_tone(self.policy, "critical" if config == "Disabled" else "")
             for key, field in self.fields.items():
-                field.setStyleSheet(f"color: {C['muted']}")
                 field.display(self.readings[key]["evidence"])
         super().expand(opened)
 
 
 class FindingRow(Disclosure):
     def __init__(self):
-        severity = label("", "small")
+        severity = label("", "severity")
         super().__init__("", severity)
         self.severity = severity
-        self.text = label("", "muted")
+        self.text = label("", "secondary")
         self.text.setWordWrap(True)
         self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.text)
@@ -330,7 +323,7 @@ class FindingRow(Disclosure):
         self.title.setText(title)
         self.toggle.setAccessibleName(f"{title}, {level}, guidance")
         self.severity.setText(level)
-        self.severity.setStyleSheet(f"color: {C[TONES[level]]}; font-weight: 600")
+        set_tone(self.severity, TONES[level])
         self.text.setText(guidance)
         self.expand(self.toggle.isChecked())
 
@@ -351,8 +344,8 @@ class Protection(QWidget):
     def __init__(self):
         super().__init__()
         self.selected = None
-        outer = layout(self)
-        metrics = layout(None, True, (0, 0, 0, 3), 8)
+        outer = layout(self, gap=20)
+        metrics = layout(None, True, gap=8)
         self.metrics = {}
         for name in ("Endpoints", "Current", "Stale", "Awaiting", "Needs review"):
             if self.metrics:
@@ -360,12 +353,12 @@ class Protection(QWidget):
             mark, value = label(), label("—", "section")
             mark.setToolTip(name)
             metrics.addWidget(mark)
-            metrics.addWidget(label(name, "muted"))
+            metrics.addWidget(label(name, "secondary"))
             metrics.addWidget(value)
             self.metrics[name] = mark, value
         outer.addLayout(metrics)
 
-        split = layout(None, True, gap=16)
+        split = layout(None, True, gap=24)
         outer.addLayout(split, 1)
         self.left = scroll_area()
         split.addWidget(self.left, 43)
@@ -375,7 +368,7 @@ class Protection(QWidget):
         left.addWidget(self.table)
         self.advice = QWidget()
         left.addWidget(self.advice)
-        self.notes = layout(self.advice, margins=(0, 16, 4, 4), gap=0)
+        self.notes = layout(self.advice, margins=(0, 22, 4, 4), gap=0)
         heading = layout(None, True, (8, 0, 0, 5), 8)
         self.recommend = label("Findings", "section")
         self.count = label("", "small")
@@ -383,7 +376,7 @@ class Protection(QWidget):
         heading.addWidget(self.count)
         heading.addStretch()
         self.notes.addLayout(heading)
-        self.empty = label("No findings", "muted")
+        self.empty = label("No findings", "secondary")
         self.empty.setContentsMargins(8, 6, 0, 0)
         self.notes.addWidget(self.empty)
         self.entries = []
@@ -392,14 +385,14 @@ class Protection(QWidget):
         self.scroll = scroll_area()
         split.addWidget(self.scroll, 57)
         right = layout(self.scroll.widget(), gap=0)
-        self.detail = panel()
+        self.detail = QFrame()
+        self.detail.setObjectName("assessment")
         right.addWidget(self.detail)
         right.addStretch()
         body = layout(self.detail, margins=(16, 16, 16, 12), gap=0)
         header = layout(None, True, (6, 0, 6, 0), 8)
-        self.mark, self.host = label(), label("", "section")
+        self.mark, self.host = label(), label("", "host")
         self.mark.setToolTip("Selected endpoint")
-        self.host.setStyleSheet("font-size: 16px; font-weight: 600")
         self.host.setWordWrap(True)
         header.addWidget(self.mark)
         header.addWidget(self.host, 1)
@@ -414,7 +407,7 @@ class Protection(QWidget):
         self.warning = label()
         self.warning.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.banner.header.insertWidget(0, self.warning)
-        self.notice_text = label("", "muted")
+        self.notice_text = label("", "secondary")
         self.notice_text.setWordWrap(True)
         self.banner.body.addWidget(self.notice_text)
         body.addWidget(self.banner)
@@ -438,16 +431,10 @@ class Protection(QWidget):
     def refresh_icons(self):
         set_mark(self.mark, "endpoints", size=17)
         for (mark, _), (glyph, tone) in zip(self.metrics.values(), (
-            ("endpoints", "muted"), ("dot", "green"), ("clock", "amber"),
-            ("dot", "subtle"), ("detections", "muted"),
+            ("endpoints", "secondary"), ("dot", "success"), ("clock", "warning"),
+            ("dot", "muted"), ("detections", "secondary"),
         )):
             set_mark(mark, glyph, tone, 9 if glyph == "dot" else 15)
-        notice = tint(C["amber"], C["panel"]).name()
-        self.setStyleSheet(f"""
-            #reportNotice {{ background: {notice}; border-radius: {CONTROL_RADIUS}px; }}
-            #disclosure {{ background: transparent; border: none; padding: 0; min-height: 40px; max-height: 40px; }}
-            #disclosure:hover, #disclosure:focus {{ background: {C['hover']}; }}
-        """)
         if self.selected:
             self.render_selection()
 
@@ -521,11 +508,11 @@ class Protection(QWidget):
         self.banner.setVisible(age != "Current")
         if age != "Current":
             waiting = age == "Awaiting"
-            tone = "subtle" if waiting and not offline else "amber"
+            tone = "muted" if waiting and not offline else "warning"
             set_mark(self.warning, "clock", tone, 16)
             title = "Awaiting first report" if waiting else "Stale assessment"
             self.banner.title.setText(title)
-            self.banner.title.setStyleSheet(f"color: {C[tone]}")
+            set_tone(self.banner.title, tone)
             self.banner.toggle.setAccessibleName(title)
             self.banner.expand(self.banner.toggle.isChecked())
             if offline:

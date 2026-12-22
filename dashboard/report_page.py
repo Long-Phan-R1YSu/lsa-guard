@@ -4,8 +4,8 @@ from urllib.parse import urlencode
 from PySide6.QtCore import QDateTime
 from PySide6.QtWidgets import QFileDialog, QWidget
 
-from style import C, set_mark
-from widgets import Combo, DateField, IconButton, label, layout, line, panel
+from style import set_mark, set_tone
+from widgets import Combo, DateField, IconButton, label, layout
 
 
 class Reports(QWidget):
@@ -13,10 +13,7 @@ class Reports(QWidget):
         super().__init__()
         self.client = client
         self.ready = False
-        outer = layout(self)
-        scope = panel()
-        outer.addWidget(scope)
-        box = layout(scope, margins=(16, 16, 16, 16))
+        box = layout(self, gap=12)
         header = layout(None, True, gap=8)
         self.funnel = label()
         self.funnel.setToolTip("Report filters")
@@ -40,7 +37,8 @@ class Reports(QWidget):
             field.addWidget(widget)
             fields.addLayout(field, 1)
         box.addLayout(fields)
-        box.addWidget(line())
+        box.addSpacing(12)
+        box.addWidget(label("Export", "section"))
         self.buttons = []
         self.marks = []
         for name, text, kind in (
@@ -67,16 +65,15 @@ class Reports(QWidget):
             self.buttons.append(action)
             row.addWidget(action)
             box.addLayout(row)
-        self.note = label("", "muted")
+        self.note = label("", "secondary")
         self.note.setWordWrap(True)
-        outer.addWidget(self.note)
-        outer.addStretch()
+        box.addWidget(self.note)
+        box.addStretch()
 
     def refresh_icons(self):
         set_mark(self.funnel, "filter", size=17)
         for mark, glyph in zip(self.marks, ("reports", "file", "detections")):
             set_mark(mark, glyph, size=19)
-        self.note.setStyleSheet("")
 
     def display(self, data):
         self.ready = data is not None
@@ -104,7 +101,7 @@ class Reports(QWidget):
         if not destination.lower().endswith("." + ext):
             self.finished(None, f"Choose a file with the .{ext} extension.")
             return
-        self.note.setStyleSheet("")
+        set_tone(self.note, "")
         self.note.setText("Preparing export…")
         for action in self.buttons:
             action.setEnabled(False)
@@ -113,5 +110,5 @@ class Reports(QWidget):
     def finished(self, destination, error):
         for action in self.buttons:
             action.setEnabled(self.ready)
-        self.note.setStyleSheet(f"color: {C['red' if error else 'green']};")
+        set_tone(self.note, "critical" if error else "success")
         self.note.setText(error or f"Saved {Path(destination).name}")

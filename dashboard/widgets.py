@@ -6,11 +6,11 @@ from html import escape
 from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QFrame, QHeaderView, QHBoxLayout, QLabel, QListView,
+    QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QHeaderView, QHBoxLayout, QLabel, QListView,
     QPushButton, QStyle, QStyledItemDelegate, QTableView, QVBoxLayout, QWidget,
 )
 
-from style import C, CONTROL_RADIUS, PANEL_RADIUS, icon, rounded_region, set_icon, set_mark, tint, ui_font
+from style import C, CONTROL_RADIUS, SEVERITY_TONES, icon, rounded_region, set_icon, set_mark, tint, ui_font
 
 
 def layout(parent, horizontal=False, margins=(0, 0, 0, 0), gap=12):
@@ -18,22 +18,6 @@ def layout(parent, horizontal=False, margins=(0, 0, 0, 0), gap=12):
     box.setContentsMargins(*margins)
     box.setSpacing(gap)
     return box
-
-
-def panel():
-    frame = QFrame()
-    frame.setObjectName("panel")
-    return frame
-
-
-def line(vertical=False):
-    frame = QFrame()
-    frame.setObjectName("rule")
-    if vertical:
-        frame.setFixedWidth(1)
-    else:
-        frame.setFixedHeight(1)
-    return frame
 
 
 def label(text="", role=""):
@@ -69,7 +53,7 @@ class IconButton(QPushButton):
         self.refresh_icon()
 
     def refresh_icon(self):
-        tone = "red" if self.glyph == "trash" else "blue" if self.isChecked() else "muted"
+        tone = "critical" if self.glyph == "trash" else "accent" if self.isChecked() else "secondary"
         set_icon(self, self.glyph, tone, 16)
 
     def changeEvent(self, event):
@@ -83,7 +67,7 @@ class Check(QCheckBox):
         super().paintEvent(event)
         if self.isChecked():
             painter = QPainter(self)
-            icon("check", "white", 12).paint(painter, 2, (self.height() - 12) // 2, 12, 12)
+            icon("check", "on_accent", 12).paint(painter, 2, (self.height() - 12) // 2, 12, 12)
             painter.end()
 
 
@@ -224,9 +208,9 @@ class Rows(QAbstractTableModel):
 
 
 class Cells(QStyledItemDelegate):
-    colors = {"High": "red", "Medium": "amber", "Low": "blue", "Online": "green",
-              "Active": "green", "Configured": "blue", "Disabled": "amber",
-              "Required": "green", "Optional": "amber"}
+    colors = {**SEVERITY_TONES, "Online": "success",
+              "Active": "success", "Configured": "accent", "Disabled": "critical",
+              "Required": "success", "Optional": "warning"}
 
     def __init__(self, view, badges):
         super().__init__(view)
@@ -234,22 +218,31 @@ class Cells(QStyledItemDelegate):
         self.hover = -1
         self.mono = ui_font(technical=True)
 
+    def row_background(self, painter, option, index):
+        selected = option.state & QStyle.StateFlag.State_Selected
+        fill = "active" if selected else "band" if self.hover == index.row() else "canvas"
+        rect = option.rect
+        painter.setClipRect(rect)
+        if fill != "canvas":
+            # Paint one continuous highlight across the visible row, clipped to this cell.
+            painter.fillRect(rect, QColor(C["canvas"]))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(C[fill]))
+            row = QRectF(0, rect.y() + 1, self.parent().viewport().width(), rect.height() - 2)
+            painter.drawRoundedRect(row, CONTROL_RADIUS, CONTROL_RADIUS)
+        return fill
+
     def paint(self, painter, option, index):
         painter.save()
-        selected = option.state & QStyle.StateFlag.State_Selected
-        fill = "active" if selected else "hover" if self.hover == index.row() else "panel"
-        rect = option.rect
-        painter.fillRect(rect, QColor(C[fill]))
-        painter.setPen(QColor(C["grid"]))
-        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
-        painter.setClipRect(rect)
-        rect = rect.adjusted(15, 0, -7, -1)
+        fill = self.row_background(painter, option, index)
+        rect = option.rect.adjusted(15, 0, -7, -1)
         text = index.data()
         name = index.model().columns[index.column()][0]
         font = option.font
         tone = "text"
         if name in self.badges:
-            tone = self.colors.get(text, "subtle")
+            tone = self.colors.get(text, "muted")
             font.setWeight(QFont.Weight.Medium)
             painter.setFont(font)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -265,25 +258,25 @@ class Cells(QStyledItemDelegate):
                 painter.drawEllipse(QPointF(rect.x() + 3, rect.center().y() + .5), 3, 3)
                 rect.adjust(12, 0, 0, 0)
         elif name == "Channel":
-            glyph, color = {"Security": ("protection", "violet"), "Sysmon": ("layers", "blue"),
-                            "System": ("endpoints", "muted")}.get(text, ("live", "muted"))
+            glyph, color = {"Security": ("protection", "secondary"), "Sysmon": ("layers", "accent"),
+                            "System": ("endpoints", "secondary")}.get(text, ("live", "secondary"))
             icon(glyph, color, 14).paint(painter, rect.x(), rect.center().y() - 7, 14, 14)
             rect.adjust(21, 0, 0, 0)
-            tone = "muted"
+            tone = "secondary"
         elif name in ("Event ID", "MITRE ATT&CK", "IP address"):
             font = self.mono
-            tone = {"Event ID": "muted", "MITRE ATT&CK": "blue"}.get(name, "text")
+            tone = {"Event ID": "secondary", "MITRE ATT&CK": "accent"}.get(name, "text")
             if name == "IP address":
                 font = QFont(self.mono)
                 font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, -0.15)
                 rect.setRight(option.rect.right())
         elif name in ("Time", "Last seen", "Last heartbeat", "Last assessment"):
             font.setPixelSize(12)
-            tone = "muted"
+            tone = "secondary"
         elif name in ("Hostname", "Endpoint"):
             font.setWeight(QFont.Weight.Medium)
         elif text == "Unknown":
-            tone = "subtle"
+            tone = "muted"
         painter.setFont(font)
         fm = painter.fontMetrics()
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
@@ -293,22 +286,19 @@ class Cells(QStyledItemDelegate):
             painter.setPen(QColor(C["text"]))
             painter.drawText(rect, align, title)
             rect.adjust(fm.horizontalAdvance(title), 0, 0, 0)
-            text, tone = "·" + detail, "muted"
+            text, tone = "·" + detail, "secondary"
         painter.setPen(QColor(C[tone]))
         painter.drawText(rect, align, text)
         painter.restore()
 
 
-class Table(QFrame):
-    def __init__(self, columns, opened, symbol="live", badges=("Status", "Severity"), min_flex=165, toolbar=None):
+class Table(QWidget):
+    empty_height = 68
+
+    def __init__(self, columns, opened, symbol="live", badges=("Status", "Severity"), min_flex=165):
         super().__init__()
-        self.setObjectName("panel")
-        self.toolbar = toolbar
-        box = layout(self, gap=0)
-        if toolbar is not None:
-            box.addLayout(toolbar)
         self.view = QTableView()
-        box.addWidget(self.view, 1)
+        layout(self).addWidget(self.view)
         self.model = Rows(columns, self.view)
         self.min_flex = min_flex
         self.view.setModel(self.model)
@@ -326,7 +316,7 @@ class Table(QFrame):
         self.view.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.view.clicked.connect(lambda i: opened(self.model.items[i.row()]))
         self.view.activated.connect(lambda i: opened(self.model.items[i.row()]) if self.isVisible() else None)
-        header = self.view.horizontalHeader()
+        self.header = header = self.view.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setFixedHeight(32)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -340,31 +330,26 @@ class Table(QFrame):
         self.symbol = symbol
         self.empty = QWidget(self.view.viewport())
         self.empty.setCursor(Qt.CursorShape.ArrowCursor)
-        box = layout(self.empty, gap=5)
+        box = layout(self.empty, True, gap=8)
         box.addStretch()
         self.mark = label()
-        self.mark.setContentsMargins(0, 0, 0, 4)
-        self.caption = label("", "label")
-        for widget in (self.mark, self.caption):
-            widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            box.addWidget(widget)
+        self.caption = label("", "secondary")
+        box.addWidget(self.mark)
+        box.addWidget(self.caption)
         box.addStretch()
-        self.view.installEventFilter(self)
+        header.installEventFilter(self)
         self.view.viewport().installEventFilter(self)
         self.message("Loading…")
 
     def eventFilter(self, obj, event):
-        if obj is self.view:
-            # Clip the header, viewport and scrollbars together inside the frame.
+        if obj is self.header:
             if event.type() == QEvent.Type.Resize:
-                obj.setMask(rounded_region(obj.rect(), PANEL_RADIUS - self.frameWidth(),
-                                           square_top=self.toolbar is not None))
+                obj.setMask(rounded_region(obj.rect(), CONTROL_RADIUS))
             return False
         if event.type() == QEvent.Type.Resize:
             used = sum(self.view.columnWidth(i) for i in range(len(self.model.columns)) if i != self.flex)
             self.view.setColumnWidth(self.flex, max(self.min_flex, obj.width() - used))
             self.empty.setGeometry(obj.rect())
-            self.mark.setVisible(obj.height() >= 108)
         elif event.type() in (QEvent.Type.MouseMove, QEvent.Type.Leave):
             row = self.view.rowAt(int(event.position().y())) if event.type() == QEvent.Type.MouseMove else -1
             if row != self.cells.hover:
@@ -374,20 +359,16 @@ class Table(QFrame):
                 self.cells.hover = row
         return False
 
-    def header_height(self):
-        toolbar = self.toolbar.sizeHint().height() if self.toolbar is not None else 0
-        return toolbar + self.view.horizontalHeader().height() + 2 * self.frameWidth()
-
     def limit_height(self):
         # Leave short lists at their natural height. Longer lists scroll in the available space.
         bar = self.view.horizontalScrollBar()
 
         def resize():
             rows = self.model.rowCount()
-            height = rows * self.view.verticalHeader().defaultSectionSize() if rows else 136
+            height = rows * self.view.verticalHeader().defaultSectionSize() if rows else self.empty_height
             if bar.maximum():
                 height += bar.sizeHint().height()
-            self.setMaximumHeight(self.header_height() + height)
+            self.setMaximumHeight(self.header.height() + height)
 
         bar.rangeChanged.connect(resize)
         self.model.modelReset.connect(resize)
@@ -395,7 +376,7 @@ class Table(QFrame):
 
     def message(self, title, hint=""):
         self.model.replace([])
-        set_mark(self.mark, self.symbol, "subtle", 24)
+        set_mark(self.mark, self.symbol, "muted", 17)
         self.caption.setText(title)
         self.empty.setToolTip(hint)
         self.empty.setAccessibleDescription(hint)
@@ -415,7 +396,8 @@ class Volume(QWidget):
     def __init__(self):
         super().__init__()
         self.values = []
-        self.setMinimumHeight(92)
+        self.setMinimumHeight(48)
+        self.setMaximumHeight(56)
         self.setMouseTracking(True)
         self.hover = -1
         self.bars = False
@@ -426,6 +408,9 @@ class Volume(QWidget):
         if values == self.values and start == getattr(self, "start", None):
             return
         self.values, self.start = values, start
+        has_activity = any(values)
+        self.setMinimumHeight(92 if values else 48)
+        self.setMaximumHeight(176 if has_activity else 92 if values else 56)
         if self.hover >= len(self.values):
             self.hover = -1
         self.update()
@@ -439,7 +424,7 @@ class Volume(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QColor(C["subtle"]))
+        p.setPen(QColor(C["muted"]))
         font = p.font()
         font.setPixelSize(12)
         font.setWeight(QFont.Weight.Medium)
@@ -451,12 +436,11 @@ class Volume(QWidget):
 
         n = len(self.values)
         peak = max(self.values)
-        # Choose an integer scale with room for the time labels on short windows.
-        intervals = min(4, max(2, (self.height() - 30) // 30))
+        # Keep the plot quiet with a baseline, a midpoint and an upper bound.
+        intervals = 2
         rough = max(1, peak / intervals)
         unit = 10 ** math.floor(math.log10(rough))
         step = next(m * unit for m in (1, 2, 3, 4, 5, 6, 8, 10) if m * unit >= rough)
-        intervals = max(2, math.ceil(peak / step)) if peak else intervals
         top = intervals * step
         fm = p.fontMetrics()
         left = fm.horizontalAdvance(f"{top:,}") + 15
@@ -467,10 +451,11 @@ class Volume(QWidget):
         grid.setCosmetic(True)
         for i in range(intervals + 1):
             y = round(base - i * height / intervals)
-            p.setPen(QColor(C["subtle"]))
+            p.setPen(QColor(C["muted"]))
             p.drawText(0, y - 9, left - 13, 18, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{i * step:,}")
-            p.setPen(grid)
-            p.drawLine(left, y, right, y)
+            if i < intervals:
+                p.setPen(grid)
+                p.drawLine(left, y, right, y)
         self.dx = (right - left) / max(1, n if self.bars else n - 1)
         self.first = left + (self.dx / 2 if self.bars else 0)
         points = [QPointF(self.first + i * self.dx, base - value / top * height)
@@ -479,12 +464,12 @@ class Volume(QWidget):
         for i, point in enumerate(points):
             if i == n - 1 or (i % stride == 0 and (n - 1 - i) * self.dx > 52):
                 when = self.start + timedelta(minutes=i)
-                p.setPen(QColor(C["subtle"]))
+                p.setPen(QColor(C["muted"]))
                 p.drawText(QRectF(point.x() - 22, base + 8, 44, 18), Qt.AlignmentFlag.AlignCenter, f"{when:%H:%M}")
 
-        signal = QColor(C["bars"])
+        signal = QColor(C["accent"])
         if not peak:
-            p.setPen(QColor(C["muted"]))
+            p.setPen(QColor(C["secondary"]))
             p.drawText(QRectF(left, y0, right - left, height), Qt.AlignmentFlag.AlignCenter,
                        "No events in the last 30 minutes")
         elif self.bars:
@@ -493,7 +478,7 @@ class Volume(QWidget):
             for i, point in enumerate(points):
                 if self.values[i]:
                     h = max(1.5, base - point.y())
-                    p.setBrush(QColor(C["blue"]) if i == self.hover else signal)
+                    p.setBrush(QColor(C["accent_hover"]) if i == self.hover else signal)
                     p.drawRoundedRect(QRectF(point.x() - w / 2, base - h, w, h), 2, 2)
         else:
             trace = QPainterPath(points[0])
@@ -502,12 +487,12 @@ class Volume(QWidget):
             fill = QPainterPath(trace)
             fill.lineTo(right, base)
             fill.lineTo(left, base)
-            p.fillPath(fill, tint(C["bars"], C["panel"]))
+            p.fillPath(fill, tint(C["accent"], C["canvas"]))
             p.setPen(QPen(signal, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             p.drawPath(trace)
         if peak and self.hover >= 0:
             point = points[self.hover]
-            p.setPen(QPen(QColor(C["subtle"]), 1, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor(C["muted"]), 1, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(point.x(), y0), QPointF(point.x(), base))
             when = self.start + timedelta(minutes=self.hover)
             count = self.values[self.hover]
@@ -515,14 +500,14 @@ class Volume(QWidget):
             width = fm.horizontalAdvance(text) + 20
             x = point.x() + 12 if self.width() - point.x() > width + 14 else point.x() - width - 12
             bubble = QRectF(x, y0, width, 27)
-            p.setBrush(QColor(C["field"]))
+            p.setBrush(QColor(C["elevated"]))
             p.setPen(QColor(C["edge"]))
             p.drawRoundedRect(bubble, 5, 5)
             p.setPen(QColor(C["text"]))
             p.drawText(bubble, Qt.AlignmentFlag.AlignCenter, text)
         if peak and not self.bars:
             p.setBrush(signal)
-            p.setPen(QPen(QColor(C["panel"]), 1.5))
+            p.setPen(QPen(QColor(C["canvas"]), 1.5))
             p.drawEllipse(points[self.hover], 4, 4)
         p.end()
 

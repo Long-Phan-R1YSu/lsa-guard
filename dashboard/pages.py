@@ -7,29 +7,28 @@ from PySide6.QtWidgets import (
     QBoxLayout, QDialog, QLineEdit, QSizePolicy, QTextEdit, QToolButton, QWidget,
 )
 
-from style import C, icon, set_mark, style_evidence, ui_font
+from style import SEVERITY_TONES, icon, set_mark, set_tone, style_evidence, ui_font
 from widgets import (
     ALERTS, ENDPOINTS, EVENTS, Check, Combo, IconButton, Table, Volume, activity, button, channel, label,
-    layout, line, local, measurement, panel,
+    layout, local, measurement,
 )
 
 
 class Overview(QWidget):
     def __init__(self, open_record, view_events):
         super().__init__()
-        box = layout(self, gap=12)
-        strip = panel()
-        box.addWidget(strip)
-        row = layout(strip, True, (16, 12, 16, 12), 16)
+        box = layout(self, gap=20)
+        row = layout(None, True, gap=24)
+        box.addLayout(row)
         self.metrics = []
         for name, glyph in (("Online endpoints", "endpoints"), ("Events", "live"),
                             ("Detections", "detections")):
-            group = layout(None, gap=2)
+            group = layout(None, gap=4)
             header = layout(None, True, gap=8)
             mark = label()
             mark.setToolTip(name)
             header.addWidget(mark)
-            header.addWidget(label(name, "muted"))
+            header.addWidget(label(name, "secondary"))
             header.addStretch()
             group.addLayout(header)
             values = layout(None, True, gap=10)
@@ -43,10 +42,8 @@ class Overview(QWidget):
             row.addLayout(group, 1)
             self.metrics.append((mark, glyph, value, detail))
 
-        graph = panel()
-        graph.setMaximumHeight(240)
-        box.addWidget(graph, 2)
-        content = layout(graph, margins=(16, 12, 16, 12), gap=8)
+        content = layout(None, gap=8)
+        box.addLayout(content, 2)
         header = layout(None, True, gap=8)
         header.addWidget(label("Events per minute", "section"))
         self.total = label("", "small")
@@ -68,21 +65,24 @@ class Overview(QWidget):
             self.modes.append((action, glyph))
         content.addLayout(header)
         content.addWidget(self.chart, 1)
-        header = layout(None, True, (16, 6, 12, 6), 8)
+        recent = layout(None, gap=8)
+        box.addLayout(recent, 3)
+        header = layout(None, True, gap=8)
         header.addWidget(label("Recent events", "section"))
         header.addStretch()
         self.more = IconButton("arrow", "Open live events", view_events)
         header.addWidget(self.more)
-        self.table = Table(EVENTS, open_record, toolbar=header)
+        recent.addLayout(header)
+        self.table = Table(EVENTS, open_record)
         self.table.limit_height()
-        box.addWidget(self.table, 3)
+        recent.addWidget(self.table, 1)
         box.addStretch()
         self.last_data = None
 
     def refresh_icons(self):
         for mark, glyph, _, _ in self.metrics:
             set_mark(mark, glyph)
-        set_mark(self.clock, "clock", "subtle", 14)
+        set_mark(self.clock, "clock", "muted", 14)
 
     def display(self, data):
         if data is not None and data == self.last_data:
@@ -100,10 +100,7 @@ class Overview(QWidget):
             value.setText("—" if v is None else f"{v:,}")
             detail.setText(note)
             detail.setToolTip(note)
-        high = self.metrics[2][3]
-        color = f"color: {C['red']}" if data and data["high"] else ""
-        if high.styleSheet() != color:
-            high.setStyleSheet(color)
+        set_tone(self.metrics[2][3], "critical" if data and data["high"] else "")
         self.last_data = data
 
 
@@ -179,7 +176,7 @@ class Records(QWidget):
             "detections": (ALERTS, ["All severities", "High", "Medium", "Low"],
                            ("No detections", "Detections appear when a rule matches.")),
         }[kind]
-        box = layout(self)
+        box = layout(self, gap=16)
         toolbar = layout(None, True, gap=8)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -192,7 +189,7 @@ class Records(QWidget):
         self.search.setAccessibleName(self.search.toolTip())
         self.search.setMinimumWidth(140)
         self.search.setMaximumWidth(340)
-        self.search_icon = self.search.addAction(icon("search", "subtle", 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.search_icon = self.search.addAction(icon("search", "muted", 16), QLineEdit.ActionPosition.LeadingPosition)
         self.search_icon.setToolTip(self.search.toolTip())
         toolbar.addWidget(self.search, 3)
         self.count = label("", "small")
@@ -225,6 +222,7 @@ class Records(QWidget):
             self.host.setMinimumWidth(116)
             self.choice.setMinimumWidth(121)
             self.search.setMinimumWidth(90)
+            toolbar.addStretch()
             self.pause_button = IconButton("pause", "Pause live events", pause)
             self.pause_button.setEnabled(False)
             toolbar.addWidget(self.pause_button)
@@ -241,11 +239,12 @@ class Records(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.kind == "live":
-            self.live_toolbar.setDirection(QBoxLayout.Direction.TopToBottom if self.width() < 800
-                                           else QBoxLayout.Direction.LeftToRight)
+            stacked = self.width() < 800
+            self.live_toolbar.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
+            self.live_toolbar.setStretch(0, 0 if stacked else 1)
 
     def refresh_icons(self):
-        self.search_icon.setIcon(icon("search", "subtle", 16))
+        self.search_icon.setIcon(icon("search", "muted", 16))
         if self.kind == "live":
             if self.paused:
                 self.pause_button.set_action("play", "Resume live events")
@@ -303,13 +302,13 @@ class Records(QWidget):
 class Settings(QWidget):
     def __init__(self, server, token, theme, remember, apply, lab):
         super().__init__()
-        frame = panel()
+        frame = QWidget()
         frame.setMaximumWidth(740)
         frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         outer = layout(self)
         outer.addWidget(frame)
         outer.addStretch()
-        box = layout(frame, margins=(16, 16, 16, 16))
+        box = layout(frame, gap=14)
         header = layout(None, True, gap=8)
         self.server_icon = label()
         self.server_icon.setToolTip("Server connection")
@@ -344,7 +343,7 @@ class Settings(QWidget):
         self.remember.setToolTip("Use Windows DPAPI to save the token for this Windows account.")
         self.remember.setChecked(remember)
         box.addWidget(self.remember)
-        box.addWidget(line())
+        box.addSpacing(6)
         theme_row = layout(None, True, gap=8)
         self.theme_icon = label()
         self.theme_icon.setToolTip("Dashboard theme")
@@ -358,9 +357,9 @@ class Settings(QWidget):
         self.theme.setMinimumWidth(155)
         theme_row.addWidget(self.theme)
         box.addLayout(theme_row)
-        self.note = label("", "muted")
+        self.note = label("", "secondary")
         self.note.setWordWrap(True)
-        actions = layout(None, True, gap=18)
+        actions = layout(None, True, gap=16)
         actions.addWidget(self.note, 1)
         actions.addWidget(button("Save and connect", apply, "primary"))
         box.addLayout(actions)
@@ -382,21 +381,21 @@ class Settings(QWidget):
         if not text and not self.note.text():
             return
         self.note.setText(text)
-        self.note.setStyleSheet(f"color: {C['red' if error else 'green']};")
+        set_tone(self.note, "critical" if error else "success")
 
 
 def table_html(pairs):
     cells = []
     for key, value in pairs:
         if value is not None:
-            cells.append(f'<tr><td width="166" style="color:{C["muted"]}">{escape(key)}</td>'
+            cells.append(f'<tr><td width="166" class="key">{escape(key)}</td>'
                          f'<td class="technical">{escape(str(value))}</td></tr>')
     return '<table width="100%" cellpadding="4">' + "".join(cells) + "</table>"
 
 
 def event_html(row):
     when = local(row["timestamp"]).strftime("%d %b %Y  %H:%M:%S.%f")
-    return (f'<p class="heading" style="color:{C["blue"]}"><span class="technical">{row["event_id"]}</span>'
+    return (f'<p class="accent"><span class="technical">{row["event_id"]}</span>'
             f' &nbsp; {escape(activity(row))}</p>'
             + table_html([("Time", when), ("Endpoint", row["hostname"]), ("Record ID", row["record_id"]),
                           ("Provider", row["provider"]), ("Channel", row["channel"]), *row["fields"].items()]))
@@ -430,7 +429,7 @@ class Details(QDialog):
             if not hasattr(self, "previous"):
                 self.previous = IconButton("previous", "Previous page", lambda: self.evidence_page(self.offset - self.page_size))
                 self.next = IconButton("next", "Next page", lambda: self.evidence_page(self.offset + self.page_size))
-                self.range = label("", "muted")
+                self.range = label("", "secondary")
                 for i, widget in enumerate((self.previous, self.range, self.next)):
                     self.footer.insertWidget(i, widget)
             self.previous.setEnabled(offset > 0)
@@ -454,8 +453,8 @@ class Details(QDialog):
         elif "severity" in row:
             category = row.get("category", "LSASS")
             target_label = {"NTLM": "Destination", "SAM": "Registry hive"}.get(category, "Target")
-            tone = C[{"High": "red", "Medium": "amber", "Low": "blue"}[row["severity"]]]
-            html = (f'<p class="heading" style="color:{tone}">{row["severity"]} severity &nbsp; · &nbsp; '
+            tone = SEVERITY_TONES[row["severity"]]
+            html = (f'<p class="{tone}">{row["severity"]} severity &nbsp; · &nbsp; '
                     f'<span class="technical">#{row["id"]}</span></p>'
                     f'<p>{escape(row["reason"])}</p>')
             html += table_html([

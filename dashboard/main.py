@@ -8,7 +8,7 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile, QUrl
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
-from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget
 
 import connection
 from backend import Backend, ROOT
@@ -16,7 +16,7 @@ from pages import Details, Overview, Records, Settings
 from protection import Protection
 from report_page import Reports
 from style import WINDOW_RADIUS, apply_theme, icon, rounded_region, set_icon, set_mark, ui_font
-from widgets import IconButton, button, label, layout, line
+from widgets import IconButton, button, label, layout
 
 
 APP_ICON = str(ROOT / "assets/lsa-guard.ico")
@@ -58,23 +58,24 @@ class Dashboard(QMainWindow):
         self.compact = self.collapsed = False
         self.dialog = None
         self.configured = False
-        self.status_color = "subtle"
+        self.status_color = "muted"
 
-        root = QWidget()
+        root = QFrame()
+        root.setObjectName("shell")
         self.setCentralWidget(root)
         shell = layout(root, gap=0)
         self.titlebar = QFrame()
         self.titlebar.setObjectName("titlebar")
-        self.titlebar.setFixedHeight(40)
+        self.titlebar.setFixedHeight(48)
         shell.addWidget(self.titlebar)
-        bar = layout(self.titlebar, True, (16, 0, 0, 0), 0)
+        bar = layout(self.titlebar, True, (20, 0, 0, 0), 0)
         logo = label()
         logo.setPixmap(self.windowIcon().pixmap(QSize(22, 22), self.devicePixelRatioF()))
         logo.setToolTip("LSA Guard")
         bar.addWidget(logo)
         bar.addSpacing(9)
         bar.addWidget(label("LSA Guard", "brand"))
-        bar.addSpacing(24)
+        bar.addSpacing(26)
         self.toggle = IconButton("sidebar", "Collapse sidebar", self.toggle_sidebar)
         bar.addWidget(self.toggle)
         bar.addStretch()
@@ -87,11 +88,7 @@ class Dashboard(QMainWindow):
         bar.addWidget(self.dot)
         bar.addSpacing(6)
         bar.addWidget(self.status)
-        bar.addSpacing(18)
-        divider = line(True)
-        divider.setFixedHeight(16)
-        bar.addWidget(divider)
-        bar.addSpacing(4)
+        bar.addSpacing(20)
         for glyph, name, slot in (("\ue921", "Minimize", self.showMinimized),
                                   ("\ue922", "Maximize", self.toggle_maximized),
                                   ("\ue8bb", "Close", self.close)):
@@ -109,18 +106,18 @@ class Dashboard(QMainWindow):
                 self.maximize = control
         bar.addSpacing(12)
 
-        frame = layout(None, True, gap=0)
+        frame = layout(None, True, (0, 0, 10, 10), 0)
         shell.addLayout(frame, 1)
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         frame.addWidget(self.sidebar)
-        side = layout(self.sidebar, margins=(10, 16, 10, 12), gap=4)
+        side = layout(self.sidebar, margins=(12, 16, 12, 4), gap=4)
         self.groups = []
         self.nav = {}
         for key, (name, _, _) in PAGES.items():
             if key in ("overview", "live"):
                 if self.groups:
-                    side.addSpacing(17)
+                    side.addSpacing(20)
                 heading = label("WORKSPACE" if key == "overview" else "MONITORING", "group")
                 heading.setContentsMargins(11, 2, 0, 6)
                 self.groups.append(heading)
@@ -134,8 +131,6 @@ class Dashboard(QMainWindow):
                 side.addWidget(action)
 
         side.addStretch()
-        side.addWidget(line())
-        side.addSpacing(5)
         self.footer = layout(None, True, gap=4)
         self.footer.addWidget(self.nav["settings"])
         self.github = button("", lambda: QDesktopServices.openUrl(QUrl(REPOSITORY)), "nav")
@@ -146,10 +141,10 @@ class Dashboard(QMainWindow):
         self.footer.addWidget(self.github, 0, Qt.AlignmentFlag.AlignCenter)
         side.addLayout(self.footer)
 
-        body = QWidget()
+        body = QFrame()
         body.setObjectName("body")
         frame.addWidget(body, 1)
-        self.main_box = layout(body)
+        self.main_box = layout(body, gap=18)
         header = layout(None, True, gap=8)
         self.title = label("", "title")
         self.last_update = label("", "small")
@@ -244,10 +239,10 @@ class Dashboard(QMainWindow):
 
     def icons(self):
         set_mark(self.dot, "dot", self.status_color, 10)
-        set_icon(self.github, "github", "muted", 17)
+        set_icon(self.github, "github", "secondary", 17)
         for key, page in self.pages.items():
             page.refresh_icons()
-            set_icon(self.nav[key], key, "blue" if key == self.current else "muted", 17)
+            set_icon(self.nav[key], key, "accent" if key == self.current else "secondary", 17)
 
     def apply_size(self):
         self.compact = self.collapsed or self.width() < 960
@@ -255,8 +250,9 @@ class Dashboard(QMainWindow):
         name = "Expand sidebar" if self.compact else "Collapse sidebar"
         self.toggle.setToolTip(name)
         self.toggle.setAccessibleName(name)
-        self.sidebar.setFixedWidth(58 if self.compact else 188)
+        self.sidebar.setFixedWidth(62 if self.compact else 196)
         self.footer.setDirection(QBoxLayout.Direction.TopToBottom if self.compact else QBoxLayout.Direction.LeftToRight)
+        self.footer.setStretch(0, 0 if self.compact else 1)
         for widget in self.groups:
             widget.setVisible(not self.compact)
         for key, action in self.nav.items():
@@ -264,7 +260,7 @@ class Dashboard(QMainWindow):
             action.setProperty("compact", self.compact)
             action.style().unpolish(action)
             action.style().polish(action)
-        self.main_box.setContentsMargins(*((16, 14, 16, 16) if self.compact else (26, 19, 26, 22)))
+        self.main_box.setContentsMargins(*((16, 14, 16, 14) if self.compact else (26, 20, 26, 20)))
 
     def update_corners(self):
         if self.isMaximized() or self.isFullScreen():
@@ -295,7 +291,7 @@ class Dashboard(QMainWindow):
         if self.current:
             previous = self.nav[self.current]
             previous.setChecked(False)
-            set_icon(previous, self.current, "muted", 17)
+            set_icon(previous, self.current, "secondary", 17)
             if PAGES[self.current][1] != route:
                 self.client.cancel("page")
         if self.current == "settings" and self.settings.token.echoMode() != QLineEdit.EchoMode.Password:
@@ -304,7 +300,7 @@ class Dashboard(QMainWindow):
         self.stack.setCurrentWidget(self.pages[key])
         self.title.setText(name)
         self.nav[key].setChecked(True)
-        set_icon(self.nav[key], key, "blue", 17)
+        set_icon(self.nav[key], key, "accent", 17)
         self.banner.hide()
         fetched, timestamp = self.updated.get(route, (0, ""))
         self.last_update.setText(timestamp)
@@ -348,7 +344,7 @@ class Dashboard(QMainWindow):
         self.failures = 0
         self.updated.clear()
         self.endpoint_rows = None
-        self.state("Connecting…", "amber")
+        self.state("Connecting…", "warning")
         return True
 
     def apply_settings(self):
@@ -390,17 +386,22 @@ class Dashboard(QMainWindow):
         else:
             self.refresh()
 
-    def clear_events(self):
+    def warning_dialog(self, title, text):
         dialog = QMessageBox(self)
         dialog.setOption(QMessageBox.Option.DontUseNativeDialog)
-        dialog.setWindowTitle("Clear events")
-        dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setText("Permanently delete all stored events and related detections?")
+        dialog.setWindowTitle(title)
+        dialog.setIconPixmap(icon("detections", "warning", 28).pixmap(QSize(28, 28), self.devicePixelRatioF()))
+        dialog.setText(text)
+        return dialog
+
+    def clear_events(self):
+        dialog = self.warning_dialog("Clear events", "Permanently delete all stored events and related detections?")
         dialog.setInformativeText(
             f"This clears every endpoint and date on {self.client.server}, including detection evidence. "
             "Filters do not limit deletion.\n\nWindows Event Logs and Sysmon logs are unchanged.")
         cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
         confirm = dialog.addButton("Clear events", QMessageBox.ButtonRole.DestructiveRole)
+        confirm.setObjectName("destructive")
         dialog.setDefaultButton(cancel)
         dialog.setEscapeButton(cancel)
         dialog.exec()
@@ -421,7 +422,7 @@ class Dashboard(QMainWindow):
         self.reload.setEnabled(not self.paused())
         if error:
             self.last_update.setText(self.updated.get("/events", (0, ""))[1])
-            QMessageBox.warning(self, "Could not confirm deletion", error)
+            self.warning_dialog("Could not confirm deletion", error).exec()
         else:
             for key in ("overview", "live", "detections"):
                 self.updated.pop(PAGES[key][1], None)
@@ -456,7 +457,7 @@ class Dashboard(QMainWindow):
                 self.updated[route] = (0, self.updated[route][1])
             self.failures = min(self.failures + 1, 4)
             delay = min(30, 2 ** self.failures)
-            self.state("Disconnected", "red")
+            self.state("Disconnected", "critical")
             if key == "settings":
                 self.settings.message(error, True)
             else:
@@ -469,7 +470,7 @@ class Dashboard(QMainWindow):
             self.last_update.setText(self.updated.get(route, (0, ""))[1])
         else:
             self.failures = 0
-            self.state("Connected", "green")
+            self.state("Connected", "success")
             self.banner.hide()
             if route == "/endpoints":
                 self.endpoint_rows = data
