@@ -1,39 +1,54 @@
+from functools import lru_cache
+
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
 
-DARK = dict(bg="#0c1017", nav="#10151e", panel="#141b25", field="#101620", line="#26303e",
-            text="#eef3fb", muted="#9caec5", subtle="#8395af", blue="#89b3ff", active="#1c3151",
-            button="#2862bc", hover="#1c2737", green="#5dd6b0", red="#ff808b", amber="#f4bc65",
-            bars="#689aed", grid="#293342")
-LIGHT = dict(bg="#f3f6fb", nav="#ffffff", panel="#ffffff", field="#f6f8fc", line="#dce3ee",
-             text="#18253a", muted="#4c607a", subtle="#63758f", blue="#235bb0", active="#e2edff",
-             button="#255ebb", hover="#edf3fb", green="#067a5e", red="#bf3049", amber="#995900",
-             bars="#578cdf", grid="#e2e8f0")
+DARK = dict(bg="#101113", nav="#151618", panel="#191a1e", field="#1e2024", line="#2d2f34",
+            grid="#292b30", edge="#3a3d44", text="#f1f2f4", muted="#b5b8c1", subtle="#90949f",
+            blue="#a4baff", bars="#86a5ff", active="#242e46", button="#4669d7", pressed="#5376e4",
+            hover="#24262b", green="#68cba4", red="#fa858c", amber="#e9b568", violet="#b2a2e5")
+LIGHT = dict(bg="#f7f8fa", nav="#f2f3f6", panel="#ffffff", field="#fafbfc", line="#e1e3e8",
+             grid="#eceef2", edge="#cdd1da", text="#191c22", muted="#505665", subtle="#686f7c",
+             blue="#3058bd", bars="#476fd8", active="#e4ebfd", button="#3b60c9", pressed="#3456b6",
+             hover="#eceef3", green="#147956", red="#bc3344", amber="#925700", violet="#6b51b0")
 C = {}
 
 # Scalable line icons share a 24-unit grid.
 PATHS = {
-    "overview": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-    "endpoints": "M4 4h16q1 0 1 1v11H3V5q0-1 1-1 M12 16v4 M8 20h8",
+    "overview": "M4 3h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1z M15 3h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1V4q0-1 1-1z M4 14h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1z M15 14h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1v-5q0-1 1-1z",
+    "endpoints": "M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2z M12 17v4 M8 21h8",
     "protection": "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-6",
-    "reports": "M5 2h9l5 5v15H5z M14 2v6h5 M9 17v-3 M12 17v-6 M15 17v-4",
-    "live": "M2 12h5l3-9 4 18 3-9h5",
-    "detections": "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M12 8v5 M12 16h.01",
+    "reports": "M6 2h8l6 6v12q0 2-2 2H6q-2 0-2-2V4q0-2 2-2z M14 2v6h6 M9 17v-3 M12 17v-6 M15 17v-4",
+    "live": "M2 12h4l3.5-9 5 18 3.5-9h4",
+    "detections": "M10.25 4a2 2 0 0 1 3.5 0l8.1 14a2 2 0 0 1-1.75 3H3.9a2 2 0 0 1-1.75-3z M12 9v5 M12 17h.01",
     "settings": "M4 7h6 M14 7h6 M4 17h11 M19 17h1 M10 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
-    "refresh": "M20 10a8 8 0 1 0-1.1 6.2 M20 4v6h-6",
+    "refresh": "M3 11a9 9 0 0 1 15.5-5L21 9 M21 4v5h-5 M21 13a9 9 0 0 1-15.5 5L3 15 M3 20v-5h5",
+    "sidebar": "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2z M9 3v18",
+    "line": "M3 3v17h18 M6 14l5-6 4 4 6-7",
+    "bars": "M4 20v-7 M12 20V4 M20 20V9",
+    "arrow": "M4 12h16 M14 6l6 6-6 6",
+    "download": "M12 3v12 M7 10l5 5 5-5 M3 15v4q0 2 2 2h14q2 0 2-2v-4",
+    "file": "M6 2h8l6 6v12q0 2-2 2H6q-2 0-2-2V4q0-2 2-2z M14 2v6h6 M8 12h8 M8 16h6",
+    "filter": "M3 5h18 M6 12h12 M9 19h6",
+    "check": "M4 12l5 5L20 6",
+    "calendar": "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2z M3 10h18 M8 3v4 M16 3v4",
+    "theme": "M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10z",
+    "sun": "M17 12a5 5 0 1 1-10 0a5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1 1 M18 18l1 1 M5 19l1-1 M18 6l1-1",
+    "layers": "M12 3l10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5",
     "search": "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0 M15 15l6 6",
     "next": "M9 6l6 6-6 6", "down": "M6 9l6 6 6-6",
     "pause": "M7 5v14 M17 5v14", "play": "M6 4l13 8-13 8z",
     "eye": "M2 12q10-16 20 0-10 16-20 0 M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
     "hide": "M3 3l18 18 M2 12q3-5 5-5 M10 5q7-1 12 7l-3 4 M4 14q6 7 12 4",
-    "server": "M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1",
+    "server": "M4 3h16q2 0 2 2v3q0 2-2 2H4q-2 0-2-2V5q0-2 2-2z M4 14h16q2 0 2 2v3q0 2-2 2H4q-2 0-2-2v-3q0-2 2-2z M6 6.5h.1 M6 17.5h.1",
     "clock": "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0 M12 7v5l3 2",
 }
 
 
+@lru_cache(maxsize=64)
 def icon(name, color="muted", size=18):
     if name == "brand":
         body = ('<path fill="#709ff9" d="M12 1L22 4.5v7Q22 18 12 23 2 18 2 11.5v-7z"/>'
@@ -51,7 +66,10 @@ def icon(name, color="muted", size=18):
     QSvgRenderer(svg.encode()).render(painter)
     painter.end()
     pixmap.setDevicePixelRatio(3)
-    return QIcon(pixmap)
+    result = QIcon(pixmap)
+    result.addPixmap(pixmap, QIcon.Mode.Active)
+    result.addPixmap(pixmap, QIcon.Mode.Selected)
+    return result
 
 
 def set_icon(widget, name, color="muted", size=18):
@@ -59,9 +77,18 @@ def set_icon(widget, name, color="muted", size=18):
     widget.setIconSize(QSize(size, size))
 
 
+def set_mark(label, name, color="muted", size=16):
+    label.setPixmap(icon(name, color, size).pixmap(QSize(size, size), label.devicePixelRatioF()))
+
+
 def apply_theme(theme):
+    icon.cache_clear()
     C.update(LIGHT if theme == "Light" else DARK)
+    C["white"] = "#ffffff"
     app = QApplication.instance()
+    font = QFont(["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"])
+    font.setPixelSize(13)
+    app.setFont(font)
     palette = QPalette()
     for role, key in (("Window", "bg"), ("WindowText", "text"), ("Base", "panel"),
                       ("Text", "text"), ("Button", "panel"), ("ButtonText", "text"),
@@ -70,59 +97,76 @@ def apply_theme(theme):
         palette.setColor(getattr(QPalette.ColorRole, role), QColor(C[key]))
     app.setPalette(palette)
     app.setStyleSheet("""
-    QWidget { font-family: 'Segoe UI'; font-size: 14px; color: %(text)s; }
+    QWidget { color: %(text)s; }
     QMainWindow, QDialog, #body { background: %(bg)s; }
     QLabel, QStackedWidget, QCheckBox { background: transparent; border: none; }
     #sidebar { background: %(nav)s; border-right: 1px solid %(line)s; }
-    #panel { background: %(panel)s; border: 1px solid %(line)s; border-radius: 13px; }
+    #titlebar { background: %(nav)s; border-bottom: 1px solid %(line)s; }
+    #panel { background: %(panel)s; border: 1px solid %(line)s; border-radius: 8px; }
     #rule { background: %(line)s; border: none; }
-    #brand { font-size: 20px; font-weight: 700; }
-    #title { font-size: 28px; font-weight: 650; }
-    #section { font-size: 17px; font-weight: 600; }
-    #metric { font-size: 31px; font-weight: 600; }
-    #label { color: %(muted)s; font-size: 14px; font-weight: 500; }
-    #muted { color: %(muted)s; font-size: 13px; }
+    #brand { font-size: 15px; font-weight: 650; }
+    #title { font-size: 24px; font-weight: 620; }
+    #section { font-size: 15px; font-weight: 600; }
+    #metric { font-size: 29px; font-weight: 600; }
+    #label { font-weight: 500; }
+    #muted { color: %(muted)s; }
     #small { color: %(subtle)s; font-size: 12px; }
-    #error { color: %(red)s; font-size: 13px; }
-    #ok { color: %(green)s; font-size: 13px; }
-    QPushButton, QLineEdit, QComboBox, QDateEdit { background: %(field)s; border-radius: 7px;
-        border: 1px solid %(line)s; min-height: 34px; padding: 0 11px; }
-    QPushButton { font-weight: 500; background: %(panel)s; }
-    QPushButton:hover, QComboBox:hover { background: %(hover)s; }
+    #group { color: %(subtle)s; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+    #error { color: %(red)s; }
+    #ok { color: %(green)s; }
+    #notice { background: %(panel)s; border-radius: 6px; }
+    QPushButton, QLineEdit, QComboBox, QDateEdit { background: %(field)s; border-radius: 6px;
+        border: 1px solid %(edge)s; min-height: 30px; padding: 0 10px; }
+    QPushButton { font-weight: 500; }
+    QPushButton:hover, QComboBox:hover, QDateEdit:hover { background: %(hover)s; }
     QPushButton:pressed, QPushButton:checked { background: %(active)s; color: %(blue)s; }
-    QPushButton:disabled { color: %(subtle)s; }
-    QPushButton:focus, QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border-color: %(blue)s; }
+    QPushButton:disabled { color: %(subtle)s; border-color: %(line)s; background: %(field)s; }
+    QPushButton:focus, QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border-color: %(bars)s; }
     QPushButton#nav { text-align: left; background: transparent; border: none;
-        color: %(muted)s; min-height: 42px; border-radius: 8px; padding: 0 12px; }
-    QPushButton#nav:hover { background: %(hover)s; color: %(text)s; }
+        color: %(muted)s; min-height: 35px; border-radius: 6px; padding: 0 11px; }
+    QPushButton#nav:hover, QPushButton#nav:focus { background: %(hover)s; color: %(text)s; }
     QPushButton#nav:checked { background: %(active)s; color: %(blue)s; font-weight: 600; }
     QPushButton#nav[compact="true"] { text-align: center; padding: 0; }
-    QPushButton#link { border: 0; padding: 0 4px; color: %(blue)s; background: transparent; font-size: 13px; }
-    QPushButton#link:hover { background: %(hover)s; }
-    QPushButton#primary { color: white; background: %(button)s; border: none;
-        padding: 0 18px; min-height: 38px; font-weight: 600; }
-    QPushButton#primary:hover { background: #346fd2; }
-    QComboBox { padding-right: 32px; }
+    QPushButton#link, QPushButton#ghost, QPushButton#segment {
+        border: none; padding: 0 6px; background: transparent; color: %(muted)s;
+        min-height: 26px; font-size: 12px; border-radius: 4px; }
+    QPushButton#link { color: %(blue)s; }
+    QPushButton#link:hover, QPushButton#ghost:hover, QPushButton#segment:hover,
+    QPushButton#link:focus, QPushButton#ghost:focus { background: %(hover)s; }
+    #switch { background: %(bg)s; border-radius: 6px; }
+    QPushButton#segment:checked { background: %(edge)s; color: %(text)s; }
+    QPushButton#primary { color: white; background: %(button)s; border: 1px solid %(button)s;
+        padding: 0 14px; font-weight: 600; }
+    QPushButton#primary:hover { background: %(pressed)s; }
+    QPushButton#primary:disabled { background: %(field)s; border-color: %(line)s; color: %(subtle)s; }
+    QPushButton#caption, QPushButton#close { background: transparent; border: none;
+        border-radius: 0; padding: 0; color: %(text)s; }
+    QPushButton#caption:hover { background: %(edge)s; }
+    QPushButton#close:hover { background: #c42b38; color: white; }
+    QComboBox { padding-right: 27px; }
     QComboBox::drop-down { border: none; width: 0; }
+    QDateEdit::drop-down { border: none; width: 33px; background: transparent; }
+    QDateEdit::down-arrow { image: none; width: 0; height: 0; }
     QComboBox QAbstractItemView { background: %(panel)s; border: 1px solid %(line)s;
         selection-color: %(text)s; selection-background-color: %(active)s; outline: 0; padding: 4px; }
-    QComboBox QAbstractItemView::item { min-height: 30px; padding: 0 8px; }
-    QCheckBox { spacing: 8px; }
-    QCheckBox::indicator { width: 15px; height: 15px; }
+    QComboBox QAbstractItemView::item { min-height: 29px; padding: 0 8px; }
+    QCheckBox { spacing: 8px; color: %(muted)s; }
+    QCheckBox::indicator { width: 14px; height: 14px; }
     QCheckBox::indicator:unchecked { border: 1px solid %(subtle)s; border-radius: 4px; background: %(field)s; }
     QCheckBox::indicator:unchecked:hover { border-color: %(blue)s; }
+    QCheckBox::indicator:checked { border: 1px solid %(button)s; border-radius: 4px; background: %(button)s; }
+    QCheckBox::indicator:checked:hover { background: %(pressed)s; }
     QTableView { background: %(panel)s; border: none; outline: none; gridline-color: transparent; }
-    QTableView::item { padding: 0 10px; border: none; border-bottom: 1px solid %(line)s; }
-    QTableView::item:hover { background: %(hover)s; }
-    QTableView::item:selected { background: %(active)s; color: %(text)s; }
+    QTableView::item { border: none; }
     QHeaderView, QHeaderView::section { background: %(field)s; border: none; }
-    QHeaderView::section { color: %(muted)s; font-size: 12px; font-weight: 600;
-        padding: 0 13px; border-bottom: 1px solid %(line)s; border-top: 1px solid %(line)s; }
-    QTextEdit { background: %(panel)s; border: 1px solid %(line)s; border-radius: 9px; padding: 10px; }
+    QHeaderView::section { color: %(muted)s; font-size: 12px; font-weight: 500;
+        padding: 0 7px 0 15px; border-bottom: 1px solid %(line)s; border-top: 1px solid %(line)s; }
+    QTextEdit { background: %(panel)s; border: 1px solid %(line)s; border-radius: 7px; padding: 12px; }
     QTextEdit#protectionDetails { border: none; padding: 0; }
-    QScrollBar:vertical { background: transparent; width: 9px; margin: 0; }
-    QScrollBar:horizontal { background: transparent; height: 9px; margin: 0; }
-    QScrollBar::handle { background: %(grid)s; border-radius: 4px; min-width: 24px; min-height: 24px; }
+    QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+    QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
+    QScrollBar::handle { background: %(edge)s; border-radius: 4px; min-width: 24px; min-height: 24px; }
+    QScrollBar::handle:hover { background: %(subtle)s; }
     QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
     QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
     QToolTip { background: %(panel)s; color: %(text)s; border: 1px solid %(line)s; padding: 4px; }

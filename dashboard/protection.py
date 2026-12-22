@@ -2,7 +2,7 @@ from html import escape
 
 from PySide6.QtWidgets import QTextEdit, QWidget
 
-from style import C
+from style import C, set_mark
 from widgets import Table, label, layout, line, local, panel, stamp
 
 
@@ -104,21 +104,23 @@ class Protection(QWidget):
     def __init__(self):
         super().__init__()
         self.selected = None
-        outer = layout(self, gap=16)
+        outer = layout(self, gap=14)
         self.fleet = panel()
         self.fleet.setMaximumHeight(253)
         self.fleet.setMinimumHeight(116)
         outer.addWidget(self.fleet, 2)
-        box = layout(self.fleet, margins=(2, 8, 2, 8))
-        self.table = Table(COLUMNS, self.select, badges=[c[0] for c in COLUMNS[1:-1]], min_flex=126)
+        box = layout(self.fleet, margins=(1, 6, 1, 6), gap=0)
+        self.table = Table(COLUMNS, self.select, "protection", badges=[c[0] for c in COLUMNS[1:-1]], min_flex=126)
         box.addWidget(self.table)
         self.table.view.selectionModel().currentRowChanged.connect(self.row_changed)
         self.detail = panel()
         outer.addWidget(self.detail, 3)
-        box = layout(self.detail, margins=(18, 12, 18, 12), gap=9)
-        header = layout(None, True)
+        box = layout(self.detail, margins=(18, 14, 18, 14), gap=12)
+        header = layout(None, True, gap=9)
+        self.mark = label()
+        header.addWidget(self.mark)
         self.host = label("", "section")
-        self.when = label("", "muted")
+        self.when = label("", "small")
         header.addWidget(self.host, 1)
         header.addWidget(self.when)
         box.addLayout(header)
@@ -131,6 +133,7 @@ class Protection(QWidget):
         outer.addStretch(0)
 
     def refresh_icons(self):
+        set_mark(self.mark, "endpoints", size=17)
         if self.selected:
             self.text.setHtml(details_html(self.selected))
 

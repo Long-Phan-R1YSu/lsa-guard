@@ -2,10 +2,10 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from PySide6.QtCore import QDateTime
-from PySide6.QtWidgets import QDateEdit, QFileDialog, QWidget
+from PySide6.QtWidgets import QFileDialog, QWidget
 
-from style import C
-from widgets import Combo, button, label, layout, line, panel
+from style import C, set_icon, set_mark
+from widgets import Combo, DateField, button, label, layout, line, panel
 
 
 class Reports(QWidget):
@@ -13,13 +13,18 @@ class Reports(QWidget):
         super().__init__()
         self.client = client
         self.ready = False
-        outer = layout(self, gap=16)
+        outer = layout(self, gap=14)
         scope = panel()
         outer.addWidget(scope)
-        box = layout(scope, margins=(20, 16, 20, 18))
-        box.addWidget(label("Report filters", "section"))
+        box = layout(scope, margins=(18, 15, 18, 15))
+        header = layout(None, True, gap=9)
+        self.funnel = label()
+        header.addWidget(self.funnel)
+        header.addWidget(label("Report filters", "section"))
+        header.addStretch()
+        box.addLayout(header)
         today = QDateTime.currentDateTimeUtc().date()
-        self.start, self.end = QDateEdit(today.addDays(-6)), QDateEdit(today)
+        self.start, self.end = DateField(today.addDays(-6)), DateField(today)
         for editor in (self.start, self.end):
             editor.setCalendarPopup(True)
             editor.setDisplayFormat("dd MMM yyyy")
@@ -29,16 +34,17 @@ class Reports(QWidget):
         for title, widget in (("Endpoint", self.host), ("Detection category", self.category),
                               ("From (UTC)", self.start), ("Through (UTC)", self.end)):
             field = layout(None, gap=6)
-            field.addWidget(label(title, "muted"))
+            field.addWidget(label(title, "label"))
             field.addWidget(widget)
             fields.addLayout(field, 1)
         box.addLayout(fields)
-        box.addWidget(label("Both dates are included. Exports cover the full filtered database.", "small"))
+        box.addWidget(label("Exports include both dates and all matching records.", "small"))
 
         exports = panel()
         outer.addWidget(exports)
-        box = layout(exports, margins=(20, 18, 20, 18), gap=14)
+        box = layout(exports, margins=(18, 16, 18, 16), gap=15)
         self.buttons = []
+        self.marks = []
         for name, text, kind in (
             ("Security report", "Endpoint details, latest protection, performance, detections and evidence.", "summary.pdf"),
             ("Events", "A category limits this export to events linked to matching detections.", "events.csv"),
@@ -46,17 +52,20 @@ class Reports(QWidget):
         ):
             if self.buttons:
                 box.addWidget(line())
-            row = layout(None, True, gap=15)
+            row = layout(None, True, gap=13)
+            mark = label()
+            row.addWidget(mark)
+            self.marks.append(mark)
             info = layout(None, gap=3)
-            info.addWidget(label(name, "section"))
-            caption = label(text, "muted")
+            info.addWidget(label(name, "label"))
+            caption = label(text, "small")
             caption.setWordWrap(True)
             info.addWidget(caption)
             row.addLayout(info, 1)
             pdf = kind.endswith(".pdf")
             action = button("Export PDF" if pdf else "Export CSV",
                             lambda checked=False, k=kind: self.export(k), "primary" if pdf else "")
-            action.setFixedWidth(128)
+            action.setFixedWidth(124)
             action.setEnabled(False)
             self.buttons.append(action)
             row.addWidget(action)
@@ -67,6 +76,10 @@ class Reports(QWidget):
         outer.addStretch()
 
     def refresh_icons(self):
+        set_mark(self.funnel, "filter", size=17)
+        for mark, action, glyph in zip(self.marks, self.buttons, ("reports", "file", "detections")):
+            set_mark(mark, glyph, size=19)
+            set_icon(action, "download", "white" if action.objectName() == "primary" else "muted", 15)
         self.note.setStyleSheet("")
 
     def display(self, data):

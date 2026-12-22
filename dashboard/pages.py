@@ -2,12 +2,12 @@ from html import escape
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QLineEdit, QSizePolicy, QTextEdit, QWidget,
+    QDialog, QLineEdit, QSizePolicy, QTextEdit, QWidget,
 )
 
-from style import C, icon, set_icon
+from style import C, icon, set_icon, set_mark
 from widgets import (
-    ALERTS, ENDPOINTS, EVENTS, Combo, Table, Volume, activity, button, channel, label,
+    ALERTS, ENDPOINTS, EVENTS, Check, Combo, Table, Volume, activity, button, channel, label,
     layout, line, local, measurement, panel,
 )
 
@@ -15,59 +15,86 @@ from widgets import (
 class Overview(QWidget):
     def __init__(self, open_record, view_events):
         super().__init__()
-        box = layout(self, gap=16)
-        strip = panel()
-        box.addWidget(strip)
-        row = layout(strip, True, (22, 15, 22, 15), 22)
+        box = layout(self, gap=14)
+        row = layout(None, True, gap=14)
+        box.addLayout(row)
         self.metrics = []
-        for name, glyph in (("Endpoints online", "endpoints"), ("Events collected", "live"),
+        for name, glyph in (("Online endpoints", "endpoints"), ("Events collected", "live"),
                             ("Detections", "detections")):
-            if self.metrics:
-                row.addWidget(line(True))
-            group = layout(None, gap=3)
+            tile = panel()
+            group = layout(tile, margins=(17, 13, 17, 12), gap=5)
             header = layout(None, True, gap=8)
             mark = label()
             header.addWidget(mark)
-            header.addWidget(label(name, "label"))
+            header.addWidget(label(name, "muted"))
             header.addStretch()
             group.addLayout(header)
             values = layout(None, True, gap=10)
-            value, detail = label("—", "metric"), label("", "muted")
+            value, detail = label("—", "metric"), label("", "small")
+            detail.setMinimumWidth(0)
+            detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             values.addWidget(value)
             values.addWidget(detail, 1, Qt.AlignmentFlag.AlignBottom)
             detail.setContentsMargins(0, 0, 0, 5)
             group.addLayout(values)
-            row.addLayout(group, 1)
+            row.addWidget(tile, 1)
             self.metrics.append((mark, glyph, value, detail))
 
         graph = panel()
-        graph.setMaximumHeight(232)
+        graph.setMaximumHeight(300)
         box.addWidget(graph, 2)
-        content = layout(graph, margins=(20, 14, 20, 15), gap=10)
-        header = layout(None, True)
-        header.addWidget(label("Event volume", "section"))
+        content = layout(graph, margins=(18, 11, 18, 13), gap=10)
+        header = layout(None, True, gap=10)
+        header.addWidget(label("Events per minute", "section"))
+        self.total = label("", "small")
+        header.addWidget(self.total)
         header.addStretch()
-        header.addWidget(label("Last 30 minutes   ·   per minute", "muted"))
-        content.addLayout(header)
+        self.clock = label()
+        header.addWidget(self.clock)
+        header.addWidget(label("Last 30 minutes", "small"))
+        header.addSpacing(4)
+        switch = panel()
+        switch.setObjectName("switch")
+        options = layout(switch, True, (2, 2, 2, 2), 2)
         self.chart = Volume()
+        self.modes = []
+        for glyph, title in (("line", "Line chart"), ("bars", "Bar chart")):
+            action = button("", lambda checked=False, g=glyph: self.chart.set_bars(g == "bars"), "segment")
+            action.setToolTip(title)
+            action.setAccessibleName(title)
+            action.setFixedSize(30, 26)
+            action.setCheckable(True)
+            action.setAutoExclusive(True)
+            options.addWidget(action)
+            action.setChecked(glyph == "line")
+            self.modes.append((action, glyph))
+        header.addWidget(switch)
+        content.addLayout(header)
         content.addWidget(self.chart, 1)
         recent = panel()
         box.addWidget(recent, 3)
-        content = layout(recent, margins=(2, 0, 2, 8), gap=0)
-        header = layout(None, True, (18, 8, 12, 8))
+        content = layout(recent, margins=(1, 0, 1, 6), gap=0)
+        header = layout(None, True, (17, 8, 10, 8))
         header.addWidget(label("Recent activity", "section"))
         header.addStretch()
-        header.addWidget(button("View events  →", view_events, "link"))
+        self.more = button("View all events", view_events, "link")
+        self.more.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        header.addWidget(self.more)
         content.addLayout(header)
         self.table = Table(EVENTS, open_record)
         content.addWidget(self.table, 1)
 
     def refresh_icons(self):
         for mark, glyph, _, _ in self.metrics:
-            mark.setPixmap(icon(glyph, "blue").pixmap(18, 18))
+            set_mark(mark, glyph)
+        set_mark(self.clock, "clock", "subtle", 14)
+        set_icon(self.more, "arrow", "blue", 14)
+        for action, glyph in self.modes:
+            set_icon(action, glyph, "text", 15)
 
     def display(self, data):
         self.chart.set_data(data)
+        self.total.setText(f"{sum(data['volume']):,} total" if data else "")
         self.table.show_rows(data["recent"] if data else [], "No events yet",
                              "New Windows events will appear here.")
         values = [
@@ -78,6 +105,7 @@ class Overview(QWidget):
         for (_, _, value, detail), (v, note) in zip(self.metrics, values):
             value.setText("—" if v is None else f"{v:,}")
             detail.setText(note)
+            detail.setToolTip(note)
         self.metrics[2][3].setStyleSheet(f"color: {C['red']}" if data and data["high"] else "")
 
 
@@ -97,37 +125,38 @@ class Records(QWidget):
         }[kind]
         card = panel()
         layout(self).addWidget(card)
-        box = layout(card, margins=(2, 0, 2, 0), gap=0)
-        toolbar = layout(None, True, (16, 16, 16, 16), 10)
+        box = layout(card, margins=(1, 0, 1, 0), gap=0)
+        toolbar = layout(None, True, (13, 13, 13, 13), 8)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText(prompt)
         self.search.setMinimumWidth(155)
-        self.search.setMaximumWidth(380)
+        self.search.setMaximumWidth(340)
         self.search_icon = self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         toolbar.addWidget(self.search, 3)
         toolbar.addStretch(1)
         self.host = Combo(["All endpoints"])
         self.host.setVisible(kind != "endpoints")
         self.host.setMaximumWidth(170)
-        self.host.setMinimumWidth(145)
+        self.host.setMinimumWidth(136)
         toolbar.addWidget(self.host)
         self.category = Combo(["All categories", "LSASS", "SAM", "NTLM"])
         self.category.setVisible(kind == "detections")
-        self.category.setMinimumWidth(145)
+        self.category.setMinimumWidth(136)
         toolbar.addWidget(self.category)
         self.choice = Combo(choices)
-        self.choice.setMinimumWidth(146)
+        self.choice.setMinimumWidth(136)
         toolbar.addWidget(self.choice)
         self.pause_button = button("Pause", pause)
         self.pause_button.setVisible(kind == "live")
         self.pause_button.setEnabled(False)
         toolbar.addWidget(self.pause_button)
         box.addLayout(toolbar)
-        self.table = Table(columns, opened)
+        self.table = Table(columns, opened, kind, min_flex=125 if kind == "endpoints" else 177)
         box.addWidget(self.table, 1)
-        footer = layout(None, True, (17, 11, 17, 12))
-        self.count = label("", "muted")
+        box.addWidget(line())
+        footer = layout(None, True, (15, 9, 15, 10))
+        self.count = label("", "small")
         footer.addWidget(self.count)
         footer.addStretch()
         footer.addWidget(label("Select a row for details", "small"))
@@ -138,9 +167,9 @@ class Records(QWidget):
         self.host.currentIndexChanged.connect(self.filter)
 
     def refresh_icons(self):
-        self.search_icon.setIcon(icon("search"))
+        self.search_icon.setIcon(icon("search", "subtle", 16))
         self.pause_button.setText("Resume" if self.paused else "Pause")
-        set_icon(self.pause_button, "play" if self.paused else "pause", "blue", 16)
+        set_icon(self.pause_button, "play" if self.paused else "pause", "muted", 14)
 
     def display(self, data):
         self.pause_button.setEnabled(data is not None)
@@ -192,14 +221,19 @@ class Settings(QWidget):
     def __init__(self, server, token, theme, remember, apply, lab):
         super().__init__()
         frame = panel()
-        frame.setMaximumWidth(690)
+        frame.setMaximumWidth(740)
         frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         outer = layout(self)
         outer.addWidget(frame)
         outer.addStretch()
-        box = layout(frame, margins=(24, 20, 24, 22), gap=12)
-        box.addWidget(label("Server connection", "section"))
-        box.addWidget(label("Use the host's lab IP, port and shared agent token.", "muted"))
+        box = layout(frame, margins=(21, 19, 21, 20), gap=14)
+        header = layout(None, True, gap=9)
+        self.server_icon = label()
+        header.addWidget(self.server_icon)
+        header.addWidget(label("Server connection", "section"))
+        header.addStretch()
+        box.addLayout(header)
+        box.addWidget(line())
         self.server = QLineEdit(server)
         self.server.setPlaceholderText("192.168.202.1:8000")
         self.lab = QLineEdit(lab)
@@ -216,18 +250,23 @@ class Settings(QWidget):
             group.addWidget(widget)
             network.addLayout(group, 1)
         box.addLayout(network)
-        box.addWidget(label("Authentication token", "label"))
-        box.addWidget(self.token)
-        self.remember = QCheckBox("Remember token for this Windows account")
+        auth = layout(None, gap=6)
+        auth.addWidget(label("Authentication token", "label"))
+        auth.addWidget(self.token)
+        box.addLayout(auth)
+        self.remember = Check("Remember token for this Windows account")
         self.remember.setChecked(remember)
         box.addWidget(self.remember)
-        box.addSpacing(3)
         box.addWidget(line())
-        theme_row = layout(None, True)
-        theme_row.addWidget(label("Theme", "label"))
+        theme_row = layout(None, True, gap=9)
+        self.theme_icon = label()
+        theme_row.addWidget(self.theme_icon)
+        theme_row.addWidget(label("Appearance", "section"))
         theme_row.addStretch()
         self.theme = Combo(["Dark", "Light"])
+        self.theme.setAccessibleName("Theme")
         self.theme.setCurrentText(theme)
+        self.theme.currentTextChanged.connect(self.refresh_icons)
         self.theme.setMinimumWidth(155)
         theme_row.addWidget(self.theme)
         box.addLayout(theme_row)
@@ -235,8 +274,8 @@ class Settings(QWidget):
         self.note = label("", "muted")
         self.note.setWordWrap(True)
         actions = layout(None, True, gap=18)
-        actions.addWidget(button("Save and connect", apply, "primary"))
         actions.addWidget(self.note, 1)
+        actions.addWidget(button("Save and connect", apply, "primary"))
         box.addLayout(actions)
         self.token.returnPressed.connect(apply)
         self.refresh_icons()
@@ -248,6 +287,8 @@ class Settings(QWidget):
 
     def refresh_icons(self):
         hidden = self.token.echoMode() == QLineEdit.EchoMode.Password
+        set_mark(self.server_icon, "server", size=17)
+        set_mark(self.theme_icon, "sun" if self.theme.currentText() == "Light" else "theme", size=17)
         self.eye.setIcon(icon("eye" if hidden else "hide"))
         self.eye.setToolTip("Show token" if hidden else "Hide token")
 

@@ -1,20 +1,23 @@
 import ctypes
+from ctypes import wintypes
 import os
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, QLockFile
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QMainWindow, QStackedWidget, QWidget
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import QApplication, QFrame, QLineEdit, QMainWindow, QPushButton, QStackedWidget, QWidget
 
 import connection
 from backend import Backend, ROOT
 from pages import Details, Overview, Records, Settings
 from protection import Protection
 from report_page import Reports
-from style import apply_theme, icon, set_icon
+from style import apply_theme, icon, set_icon, set_mark
 from widgets import button, label, layout, line
 
+
+APP_ICON = str(ROOT / "assets/lsa-guard.ico")
 
 PAGES = {
     "overview": ("Overview", "/overview", 10),
@@ -36,7 +39,8 @@ class Dashboard(QMainWindow):
         lab = os.getenv("LSA_LAB_CIDR") or prefs.value("lab", "192.168.202.0/24")
         apply_theme(theme)
         self.setWindowTitle("LSA Guard")
-        logo = QIcon(str(ROOT / "assets/lsa-guard.ico"))
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        logo = QIcon(APP_ICON)
         self.setWindowIcon(logo if not logo.isNull() else icon("brand", size=40))
         self.setMinimumSize(860, 550)
         self.client = connection.Client(self)
@@ -46,68 +50,104 @@ class Dashboard(QMainWindow):
         self.updated = {}
         self.failures = 0
         self.current = ""
-        self.compact = False
+        self.compact = self.collapsed = False
         self.dialog = None
         self.configured = False
         self.status_color = "subtle"
 
         root = QWidget()
         self.setCentralWidget(root)
-        frame = layout(root, True, gap=0)
+        shell = layout(root, gap=0)
+        self.titlebar = QFrame()
+        self.titlebar.setObjectName("titlebar")
+        self.titlebar.setFixedHeight(40)
+        shell.addWidget(self.titlebar)
+        bar = layout(self.titlebar, True, (16, 0, 0, 0), 0)
+        logo = label()
+        logo.setPixmap(self.windowIcon().pixmap(QSize(22, 22), self.devicePixelRatioF()))
+        bar.addWidget(logo)
+        bar.addSpacing(9)
+        bar.addWidget(label("LSA Guard", "brand"))
+        bar.addSpacing(24)
+        self.toggle = button("", self.toggle_sidebar, "ghost")
+        self.toggle.setFixedSize(28, 27)
+        bar.addWidget(self.toggle)
+        bar.addStretch()
+        self.address = label("", "small")
+        self.dot = label()
+        self.status = label("Not connected", "small")
+        bar.addWidget(self.address)
+        bar.addSpacing(14)
+        bar.addWidget(self.dot)
+        bar.addSpacing(6)
+        bar.addWidget(self.status)
+        bar.addSpacing(18)
+        divider = line(True)
+        divider.setFixedHeight(16)
+        bar.addWidget(divider)
+        bar.addSpacing(4)
+        for glyph, name, slot in (("\ue921", "Minimize", self.showMinimized),
+                                  ("\ue922", "Maximize", self.toggle_maximized),
+                                  ("\ue8bb", "Close", self.close)):
+            control = button(glyph, slot, "close" if name == "Close" else "caption")
+            font = QFont(["Segoe Fluent Icons", "Segoe MDL2 Assets"])
+            font.setPixelSize(10)
+            control.setFont(font)
+            control.setFixedSize(46, 39)
+            control.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            control.setToolTip(name)
+            control.setAccessibleName(name)
+            bar.addWidget(control)
+            if name == "Maximize":
+                self.maximize = control
+
+        frame = layout(None, True, gap=0)
+        shell.addLayout(frame, 1)
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         frame.addWidget(self.sidebar)
-        side = layout(self.sidebar, margins=(12, 23, 12, 19), gap=6)
-        brand = layout(None, True, (0, 0, 0, 22), 9)
-        self.logo = label()
-        self.brand = label("LSA Guard", "brand")
-        brand.addWidget(self.logo)
-        brand.addWidget(self.brand)
-        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        side.addLayout(brand)
+        side = layout(self.sidebar, margins=(10, 18, 10, 12), gap=3)
+        self.groups = []
         self.nav = {}
         for key, (name, _, _) in PAGES.items():
+            if key in ("overview", "live"):
+                if self.groups:
+                    side.addSpacing(17)
+                heading = label("WORKSPACE" if key == "overview" else "MONITORING", "group")
+                heading.setContentsMargins(11, 2, 0, 6)
+                self.groups.append(heading)
+                side.addWidget(heading)
             if key == "settings":
                 side.addStretch()
+                side.addWidget(line())
+                side.addSpacing(5)
             action = button("", lambda checked=False, k=key: self.navigate(k), "nav")
             action.setCheckable(True)
             action.setToolTip(name)
             action.setAccessibleName(name)
             self.nav[key] = action
             side.addWidget(action)
-        side.addSpacing(6)
-        side.addWidget(line())
-        state = layout(None, True, (6, 9, 6, 0), 9)
-        self.dot = label()
-        self.status = label("Not connected", "label")
-        self.address = label("", "small")
-        server_info = layout(None, gap=3)
-        server_info.addWidget(self.status)
-        server_info.addWidget(self.address)
-        state.addWidget(self.dot)
-        state.addLayout(server_info)
-        state.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        side.addLayout(state)
 
         body = QWidget()
         body.setObjectName("body")
         frame.addWidget(body, 1)
-        self.main_box = layout(body, margins=(28, 22, 28, 24), gap=18)
-        header = layout(None, True, gap=14)
+        self.main_box = layout(body, gap=16)
+        header = layout(None, True, gap=10)
         self.title = label("", "title")
-        self.last_update = label("", "muted")
+        self.last_update = label("", "small")
         self.reload = button("", self.refresh)
         self.reload.setToolTip("Refresh now (F5)")
         self.reload.setShortcut("F5")
         self.reload.setAccessibleName("Refresh now")
-        self.reload.setFixedWidth(38)
+        self.reload.setFixedSize(32, 32)
         header.addWidget(self.title)
         header.addStretch()
         header.addWidget(self.last_update)
         header.addWidget(self.reload)
         self.main_box.addLayout(header)
-        self.banner = QWidget()
-        alert = layout(self.banner, True)
+        self.banner = QFrame()
+        self.banner.setObjectName("notice")
+        alert = layout(self.banner, True, (12, 5, 8, 5))
         self.error = label("", "error")
         self.error.setWordWrap(True)
         alert.addWidget(self.error, 1)
@@ -135,36 +175,85 @@ class Dashboard(QMainWindow):
         self.navigate("overview" if self.configured else "settings")
         screen = self.screen().availableGeometry()
         self.resize(min(1260, screen.width() - 48), min(806, screen.height() - 75))
+        if QApplication.platformName() == "windows":
+            # Keep Windows sizing, snapping and the system menu with our own caption.
+            hwnd = ctypes.c_void_p(self.winId())
+            user32 = ctypes.windll.user32
+            style = user32.GetWindowLongW(hwnd, -16)
+            user32.SetWindowLongW(hwnd, -16, style | 0x000F0000)  # WS_THICKFRAME, SYSMENU, MIN/MAXBOX
+
+    def nativeEvent(self, event_type, message):
+        if event_type == b"windows_generic_MSG":
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0083:  # WM_NCCALCSIZE
+                # Retain the system's resize margins when maximized to fit the work area.
+                if not ctypes.windll.user32.IsZoomed(ctypes.c_void_p(msg.hWnd)):
+                    return True, 0
+            elif msg.message == 0x0084:  # WM_NCHITTEST
+                point = wintypes.POINT(ctypes.c_short(msg.lParam).value, ctypes.c_short(msg.lParam >> 16).value)
+                ctypes.windll.user32.ScreenToClient(ctypes.c_void_p(msg.hWnd), ctypes.byref(point))
+                scale = self.devicePixelRatioF()
+                px, py = int(point.x / scale), int(point.y / scale)
+                if not self.isMaximized():
+                    x = -1 if px < 5 else int(px >= self.width() - 5)
+                    y = -1 if py < 5 else int(py >= self.height() - 5)
+                    if x or y:
+                        return True, ((13, 12, 14), (10, 1, 11), (16, 15, 17))[y + 1][x + 1]
+                if py < self.titlebar.height() and not isinstance(self.childAt(px, py), QPushButton):
+                    return True, 2  # HTCAPTION: Windows handles drag, double click and right click.
+                return True, 1
+        return super().nativeEvent(event_type, message)
+
+    def toggle_maximized(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            name = "Restore" if self.isMaximized() else "Maximize"
+            self.maximize.setText("\ue923" if self.isMaximized() else "\ue922")
+            self.maximize.setToolTip(name)
+            self.maximize.setAccessibleName(name)
+
+    def toggle_sidebar(self):
+        self.collapsed = not self.compact
+        self.apply_size()
 
     def icons(self):
-        self.logo.setPixmap(icon("brand", size=33).pixmap(33, 33))
-        self.dot.setPixmap(icon("dot", self.status_color, 12).pixmap(12, 12))
-        set_icon(self.reload, "refresh")
+        set_mark(self.dot, "dot", self.status_color, 10)
+        set_icon(self.toggle, "sidebar", size=16)
+        set_icon(self.reload, "refresh", size=15)
         for key, page in self.pages.items():
             page.refresh_icons()
-            set_icon(self.nav[key], key, "blue" if key == self.current else "muted", 19)
+            set_icon(self.nav[key], key, "blue" if key == self.current else "muted", 17)
 
     def apply_size(self):
-        self.sidebar.setFixedWidth(70 if self.compact else 202)
-        for widget in (self.brand, self.status, self.address):
+        self.compact = self.collapsed or self.width() < 960
+        self.toggle.setEnabled(self.width() >= 960)
+        name = "Expand sidebar" if self.compact else "Collapse sidebar"
+        self.toggle.setToolTip(name)
+        self.toggle.setAccessibleName(name)
+        self.sidebar.setFixedWidth(58 if self.compact else 188)
+        for widget in self.groups:
             widget.setVisible(not self.compact)
         for key, action in self.nav.items():
             action.setText("" if self.compact else "  " + PAGES[key][0])
             action.setProperty("compact", self.compact)
             action.style().unpolish(action)
             action.style().polish(action)
-        self.main_box.setContentsMargins(*((18, 16, 18, 16) if self.compact else (28, 22, 28, 24)))
+        self.main_box.setContentsMargins(*((16, 14, 16, 16) if self.compact else (26, 19, 26, 22)))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = event.size().width() < 1040
-        if self.compact != compact:
-            self.compact = compact
+        if self.toggle.isEnabled() != (event.size().width() >= 960):
             self.apply_size()
 
     def state(self, status, color):
         self.status_color = color
-        self.dot.setPixmap(icon("dot", color, 12).pixmap(12, 12))
+        set_mark(self.dot, "dot", color, 10)
         self.status.setText(status)
         self.dot.setToolTip(f"{status}   {self.address.text()}")
 
@@ -176,7 +265,7 @@ class Dashboard(QMainWindow):
         self.title.setText(PAGES[key][0])
         for k, action in self.nav.items():
             action.setChecked(k == key)
-            set_icon(action, k, "blue" if k == key else "muted", 19)
+            set_icon(action, k, "blue" if k == key else "muted", 17)
         self.banner.hide()
         self.last_update.setText(self.updated.get(key, ""))
         self.reload.setEnabled(self.configured and not self.paused())
@@ -319,8 +408,11 @@ class Dashboard(QMainWindow):
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LongPhan.LSAGuard")
     app = QApplication(sys.argv)
     app.setApplicationName("LSA Guard")
+    app.setWindowIcon(QIcon(APP_ICON))
     app.setStyle("Fusion")
     backend = None
     if "--managed" in sys.argv:
