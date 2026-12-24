@@ -7,7 +7,7 @@ from math import ceil
 from time import monotonic
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QIcon
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QDateEdit, QFrame, QLineEdit, QMainWindow, QMessageBox,
     QPushButton, QStackedWidget, QTextEdit, QWidget,
@@ -19,7 +19,7 @@ from pages import Details, Overview, Records, Settings
 from protection import Protection
 from report_page import Reports
 from style import WINDOW_RADIUS, apply_theme, icon, rounded_region, set_icon, set_mark, ui_font
-from widgets import IconButton, button, label, layout
+from widgets import IconButton, button, divider, label, layout
 
 
 APP_ICON = str(ROOT / "assets/lsa-guard.ico")
@@ -70,16 +70,15 @@ class Dashboard(QMainWindow):
         shell = layout(root, gap=0)
         self.titlebar = QFrame()
         self.titlebar.setObjectName("titlebar")
-        self.titlebar.setFixedHeight(48)
+        self.titlebar.setFixedHeight(44)
         shell.addWidget(self.titlebar)
-        bar = layout(self.titlebar, True, (20, 0, 0, 0), 0)
-        logo = label()
-        logo.setPixmap(self.windowIcon().pixmap(QSize(22, 22), self.devicePixelRatioF()))
-        logo.setToolTip("LSA Guard")
-        bar.addWidget(logo)
+        bar = layout(self.titlebar, True, (16, 0, 0, 0), 0)
+        self.brand = label()
+        self.brand.setToolTip("LSA Guard")
+        bar.addWidget(self.brand)
         bar.addSpacing(9)
         bar.addWidget(label("LSA Guard", "brand"))
-        bar.addSpacing(26)
+        bar.addSpacing(18)
         self.toggle = IconButton("sidebar", "Collapse sidebar", self.toggle_sidebar)
         bar.addWidget(self.toggle)
         bar.addStretch()
@@ -93,13 +92,11 @@ class Dashboard(QMainWindow):
         bar.addSpacing(6)
         bar.addWidget(self.status)
         bar.addSpacing(20)
-        for glyph, name, slot in (("\ue921", "Minimize", self.showMinimized),
-                                  ("\ue922", "Maximize", self.toggle_maximized),
-                                  ("\ue8bb", "Close", self.close)):
-            control = button(glyph, slot, "close" if name == "Close" else "caption")
-            font = QFont(["Segoe Fluent Icons", "Segoe MDL2 Assets"])
-            font.setPixelSize(10)
-            control.setFont(font)
+        self.captions = []
+        for name, slot in (("Minimize", self.showMinimized), ("Maximize", self.toggle_maximized),
+                           ("Close", self.close)):
+            control = button("", slot, "close" if name == "Close" else "caption")
+            self.captions.append(control)
             control.setFixedSize(32, 32)
             control.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             control.setToolTip(name)
@@ -110,18 +107,20 @@ class Dashboard(QMainWindow):
                 self.maximize = control
         bar.addSpacing(12)
 
-        frame = layout(None, True, (0, 0, 10, 10), 0)
+        frame = layout(None, True, gap=0)
         shell.addLayout(frame, 1)
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         frame.addWidget(self.sidebar)
-        side = layout(self.sidebar, margins=(12, 16, 12, 4), gap=4)
+        side = layout(self.sidebar, margins=(9, 16, 9, 10), gap=3)
         self.groups = []
         self.nav = {}
         for key, (name, _, _) in PAGES.items():
             if key in ("overview", "live"):
                 if self.groups:
-                    side.addSpacing(20)
+                    side.addSpacing(10)
+                    side.addWidget(divider())
+                    side.addSpacing(10)
                 heading = label("WORKSPACE" if key == "overview" else "MONITORING", "group")
                 heading.setContentsMargins(11, 2, 0, 6)
                 self.groups.append(heading)
@@ -135,6 +134,8 @@ class Dashboard(QMainWindow):
                 side.addWidget(action)
 
         side.addStretch()
+        side.addWidget(divider())
+        side.addSpacing(4)
         self.footer = layout(None, True, gap=4)
         self.footer.addWidget(self.nav["settings"])
         self.github = button("", lambda: QDesktopServices.openUrl(QUrl(REPOSITORY)), "nav")
@@ -148,7 +149,7 @@ class Dashboard(QMainWindow):
         body = QFrame()
         body.setObjectName("body")
         frame.addWidget(body, 1)
-        self.main_box = layout(body, gap=18)
+        self.main_box = layout(body, gap=12)
         header = layout(None, True, gap=8)
         self.title = label("", "title")
         self.last_update = label("", "small")
@@ -159,6 +160,7 @@ class Dashboard(QMainWindow):
         header.addWidget(self.last_update)
         header.addWidget(self.reload)
         self.main_box.addLayout(header)
+        self.main_box.addWidget(divider())
         self.banner = QFrame()
         self.banner.setObjectName("notice")
         alert = layout(self.banner, True, (12, 5, 8, 5))
@@ -172,7 +174,8 @@ class Dashboard(QMainWindow):
         self.stack = QStackedWidget()
         self.main_box.addWidget(self.stack, 1)
         self.settings = Settings(server, token, theme, remember or not prefs.contains("address"), self.apply_settings, lab)
-        self.pages = {"overview": Overview(self.open_record, lambda: self.navigate("live"))}
+        self.pages = {"overview": Overview(self.open_record, lambda: self.navigate("live"),
+                                           lambda: self.navigate("endpoints"))}
         self.pages["protection"] = Protection()
         self.pages["reports"] = Reports(self.client)
         for kind in ("endpoints", "live", "detections"):
@@ -250,7 +253,7 @@ class Dashboard(QMainWindow):
         if event.type() == QEvent.Type.WindowStateChange:
             self.update_corners()
             name = "Restore" if self.isMaximized() else "Maximize"
-            self.maximize.setText("\ue923" if self.isMaximized() else "\ue922")
+            set_icon(self.maximize, name.lower(), "text", 14)
             self.maximize.setToolTip(name)
             self.maximize.setAccessibleName(name)
 
@@ -259,6 +262,9 @@ class Dashboard(QMainWindow):
         self.apply_size()
 
     def icons(self):
+        set_mark(self.brand, "brand", size=21)
+        for control in self.captions:
+            set_icon(control, control.accessibleName().lower(), "text", 14)
         set_mark(self.dot, "dot", self.status_color, 10)
         set_icon(self.github, "github", "secondary", 17)
         for key, page in self.pages.items():
@@ -271,7 +277,7 @@ class Dashboard(QMainWindow):
         name = "Expand sidebar" if self.compact else "Collapse sidebar"
         self.toggle.setToolTip(name)
         self.toggle.setAccessibleName(name)
-        self.sidebar.setFixedWidth(62 if self.compact else 196)
+        self.sidebar.setFixedWidth(56 if self.compact else 184)
         self.footer.setDirection(QBoxLayout.Direction.TopToBottom if self.compact else QBoxLayout.Direction.LeftToRight)
         self.footer.setStretch(0, 0 if self.compact else 1)
         for widget in self.groups:
@@ -281,7 +287,7 @@ class Dashboard(QMainWindow):
             action.setProperty("compact", self.compact)
             action.style().unpolish(action)
             action.style().polish(action)
-        self.main_box.setContentsMargins(*((16, 14, 16, 14) if self.compact else (26, 20, 26, 20)))
+        self.main_box.setContentsMargins(*((12, 10, 12, 12) if self.compact else (18, 12, 18, 16)))
 
     def update_corners(self):
         if self.isMaximized() or self.isFullScreen():
@@ -332,6 +338,8 @@ class Dashboard(QMainWindow):
                 self.banner.show()
                 if key != "reports":
                     self.pages[key].table.message("Not connected")
+                if key == "overview":
+                    self.pages[key].endpoints.message("Not connected")
             return
         if self.paused() or "page" in self.client.pending:
             return
@@ -491,8 +499,10 @@ class Dashboard(QMainWindow):
             self.last_update.setText(self.updated.get(route, (0, ""))[1])
         else:
             self.failures = 0
-            self.state("Connected", "success")
+            self.state("Server connected", "success")
             self.banner.hide()
+            if key == "overview":
+                self.client.get("overview_endpoints", "/endpoints", page.display_endpoints)
             if route == "/endpoints":
                 self.endpoint_rows = data
             if key == "settings" and self.settings.server.text() == self.client.server and self.settings.token.text() == self.client.token:
@@ -526,6 +536,7 @@ class Dashboard(QMainWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.client.cancel("page")
+        self.client.cancel("overview_endpoints")
         self.client.cancel("detail")
         self.client.cancel("export")
         self.client.cancel("clear")

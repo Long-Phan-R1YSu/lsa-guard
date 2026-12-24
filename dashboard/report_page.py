@@ -5,7 +5,7 @@ from PySide6.QtCore import QDateTime
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from style import set_mark, set_tone
-from widgets import Combo, DateField, IconButton, label, layout
+from widgets import Combo, DateField, IconButton, divider, label, layout, panel
 
 
 class Reports(QWidget):
@@ -14,13 +14,14 @@ class Reports(QWidget):
         self.client = client
         self.ready = False
         box = layout(self, gap=12)
+        filters = panel(box)
         header = layout(None, True, gap=8)
         self.funnel = label()
         self.funnel.setToolTip("Report filters")
         header.addWidget(self.funnel)
         header.addWidget(label("Filters", "section"))
         header.addStretch()
-        box.addLayout(header)
+        filters.addLayout(header)
         today = QDateTime.currentDateTimeUtc().date()
         self.start, self.end = DateField(today.addDays(-6)), DateField(today)
         for editor in (self.start, self.end):
@@ -36,9 +37,9 @@ class Reports(QWidget):
             field.addWidget(label(title, "label"))
             field.addWidget(widget)
             fields.addLayout(field, 1)
-        box.addLayout(fields)
-        box.addSpacing(12)
-        box.addWidget(label("Export", "section"))
+        filters.addLayout(fields)
+        exports = panel(box)
+        exports.addWidget(label("Export", "section"))
         self.buttons = []
         self.marks = []
         for name, text, kind in (
@@ -46,14 +47,18 @@ class Reports(QWidget):
             ("Events", "A category limits this export to events linked to matching detections.", "events.csv"),
             ("Detections", "Detections first seen in the date range, including severity, reason and MITRE ATT&CK.", "detections.csv"),
         ):
-            row = layout(None, True, gap=8)
+            exports.addWidget(divider())
+            row = layout(None, True, gap=12)
             mark = label()
             mark.setToolTip(name)
             row.addWidget(mark)
             self.marks.append(mark)
             title = label(name, "label")
             title.setToolTip(text)
-            row.addWidget(title, 1)
+            description = layout(None, gap=3)
+            description.addWidget(title)
+            description.addWidget(label(text, "small"))
+            row.addLayout(description, 1)
             if kind == "events.csv":
                 self.category.currentIndexChanged.connect(
                     lambda index, field=title: field.setText("Linked events" if index else "Events"))
@@ -64,7 +69,7 @@ class Reports(QWidget):
             action.setEnabled(False)
             self.buttons.append(action)
             row.addWidget(action)
-            box.addLayout(row)
+            exports.addLayout(row)
         self.note = label("", "secondary")
         self.note.setWordWrap(True)
         box.addWidget(self.note)

@@ -4,26 +4,48 @@ from html import escape
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QBoxLayout, QDialog, QLineEdit, QSizePolicy, QTextEdit, QToolButton, QWidget,
+    QBoxLayout, QDialog, QFrame, QLineEdit, QScrollArea, QSizePolicy, QTextEdit, QToolButton, QWidget,
 )
 
 from style import SEVERITY_TONES, icon, set_mark, set_tone, style_evidence, ui_font
 from widgets import (
     ALERTS, ENDPOINTS, EVENTS, Check, Combo, IconButton, Table, Volume, activity, button, channel, label,
-    layout, local, measurement,
+    divider, layout, local, measurement, panel,
 )
 
 
-class Overview(QWidget):
-    def __init__(self, open_record, view_events):
+class Overview(QScrollArea):
+    def __init__(self, open_record, view_events, view_endpoints):
         super().__init__()
-        box = layout(self, gap=20)
-        row = layout(None, True, gap=24)
-        box.addLayout(row)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
+        self.setWidget(QWidget())
+        self.viewport().setAutoFillBackground(False)
+        self.widget().setAutoFillBackground(False)
+        box = layout(self.widget(), gap=12)
+
+        self.notice = QFrame()
+        self.notice.setObjectName("offlineNotice")
+        notice = layout(self.notice, True, (12, 5, 6, 5), 10)
+        self.warning_icon = label()
+        self.warning = label("", "label")
+        set_tone(self.warning, "warning")
+        self.no_events = label("No new events are being received.")
+        notice.addWidget(self.warning_icon)
+        notice.addWidget(self.warning)
+        notice.addWidget(self.no_events)
+        notice.addStretch()
+        notice.addWidget(button("View endpoints", view_endpoints))
+        box.addWidget(self.notice)
+        self.notice.hide()
+
+        row = panel(box, True, (16, 10, 16, 10), 16)
         self.metrics = []
         for name, glyph in (("Online endpoints", "endpoints"), ("Events", "live"),
                             ("Detections", "detections")):
-            group = layout(None, gap=4)
+            if self.metrics:
+                row.addWidget(divider(vertical=True))
+            group = layout(None, gap=2)
             header = layout(None, True, gap=8)
             mark = label()
             mark.setToolTip(name)
@@ -42,8 +64,7 @@ class Overview(QWidget):
             row.addLayout(group, 1)
             self.metrics.append((mark, glyph, value, detail))
 
-        content = layout(None, gap=8)
-        box.addLayout(content, 2)
+        content = panel(box, margins=(14, 8, 14, 10), gap=8)
         header = layout(None, True, gap=8)
         header.addWidget(label("Events per minute", "section"))
         self.total = label("", "small")
@@ -64,29 +85,66 @@ class Overview(QWidget):
             action.setChecked(glyph == "line")
             self.modes.append((action, glyph))
         content.addLayout(header)
-        content.addWidget(self.chart, 1)
-        recent = layout(None, gap=8)
-        box.addLayout(recent, 3)
-        header = layout(None, True, gap=8)
-        header.addWidget(label("Recent events", "section"))
-        header.addStretch()
-        self.more = IconButton("arrow", "Open live events", view_events)
-        header.addWidget(self.more)
-        recent.addLayout(header)
-        self.table = Table(EVENTS, open_record)
-        self.table.limit_height()
-        recent.addWidget(self.table, 1)
-        box.addStretch()
+        content.addWidget(divider())
+        content.addWidget(self.chart)
+
+        self.columns = layout(None, True, gap=14)
+        box.addLayout(self.columns, 1)
+        self.table = Table(EVENTS, open_record, min_flex=120)
+        self.endpoints = Table([
+            ("Endpoint", 0, "hostname"), ("Status", 84, lambda r: r["status"].title()),
+            ("Last seen", 108, lambda r: local(r["last_seen"]).strftime("%d %b %H:%M")),
+        ], open_record, "endpoints", min_flex=116)
+        for title, hint, action, table in (
+            ("Recent events", "Open live events", view_events, self.table),
+            ("Endpoints", "View endpoints", view_endpoints, self.endpoints),
+        ):
+            section = layout(None, gap=6)
+            header = layout(None, True, gap=8)
+            header.addWidget(label(title, "section"))
+            header.addStretch()
+            header.addWidget(IconButton("arrow", hint, action))
+            section.addLayout(header)
+            section.addWidget(table, 1)
+            self.columns.addLayout(section)
         self.last_data = None
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        stacked = self.viewport().width() < 960
+        self.columns.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
+        self.columns.setStretch(0, 1 if stacked else 2)
+        self.columns.setStretch(1, 1)
+        for table in (self.table, self.endpoints):
+            table.setMinimumHeight(180 if stacked else 108)
+
     def refresh_icons(self):
+        set_mark(self.warning_icon, "detections", "warning")
         for mark, glyph, _, _ in self.metrics:
             set_mark(mark, glyph)
         set_mark(self.clock, "clock", "muted", 14)
 
+    def display_endpoints(self, rows, error):
+        if error:
+            self.endpoints.message("Endpoints unavailable", error)
+            return
+        try:
+            self.endpoints.show_rows(rows, "No endpoints yet")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self.endpoints.message("Endpoints unavailable", "Unexpected server response.")
+
     def display(self, data):
         if data is not None and data == self.last_data:
             return
+        if data is None:
+            self.endpoints.message("Loading…")
+        offline = data["endpoints"] - data["online"] if data else 0
+        self.notice.setVisible(offline > 0)
+        if offline:
+            total = data["endpoints"]
+            self.warning.setText(f"{offline:,} of {total:,} endpoints offline" if total > 1 else "1 endpoint offline")
+            self.no_events.setVisible(data["online"] == 0)
+        set_tone(self.metrics[0][2], "warning" if offline else "")
         self.chart.set_data(data)
         self.total.setText(f"{sum(data['volume']):,} total" if data else "")
         self.table.show_rows(data["recent"] if data else [], "No events yet",
@@ -176,7 +234,8 @@ class Records(QWidget):
             "detections": (ALERTS, ["All severities", "High", "Medium", "Low"],
                            ("No detections", "Detections appear when a rule matches.")),
         }[kind]
-        box = layout(self, gap=16)
+        box = layout(self, gap=8)
+        filters = panel(box, margins=(8, 8, 8, 8))
         toolbar = layout(None, True, gap=8)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -229,7 +288,7 @@ class Records(QWidget):
             self.clear_button = IconButton("trash", "Clear all events and detections", clear_events)
             self.clear_button.setEnabled(False)
             toolbar.addWidget(self.clear_button)
-        box.addLayout(self.live_toolbar if kind == "live" else toolbar)
+        filters.addLayout(self.live_toolbar if kind == "live" else toolbar)
         self.table = Table(columns, opened, kind, min_flex=125 if kind == "endpoints" else 154)
         self.table.limit_height()
         box.addWidget(self.table, 1)
@@ -302,13 +361,14 @@ class Records(QWidget):
 class Settings(QWidget):
     def __init__(self, server, token, theme, remember, apply, lab):
         super().__init__()
-        frame = QWidget()
-        frame.setMaximumWidth(740)
+        frame = QFrame()
+        frame.setObjectName("panel")
+        frame.setMaximumWidth(780)
         frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         outer = layout(self)
         outer.addWidget(frame)
         outer.addStretch()
-        box = layout(frame, gap=14)
+        box = layout(frame, margins=(16, 14, 16, 14), gap=12)
         header = layout(None, True, gap=8)
         self.server_icon = label()
         self.server_icon.setToolTip("Server connection")
@@ -343,7 +403,7 @@ class Settings(QWidget):
         self.remember.setToolTip("Use Windows DPAPI to save the token for this Windows account.")
         self.remember.setChecked(remember)
         box.addWidget(self.remember)
-        box.addSpacing(6)
+        box.addWidget(divider())
         theme_row = layout(None, True, gap=8)
         self.theme_icon = label()
         self.theme_icon.setToolTip("Dashboard theme")
@@ -357,6 +417,7 @@ class Settings(QWidget):
         self.theme.setMinimumWidth(155)
         theme_row.addWidget(self.theme)
         box.addLayout(theme_row)
+        box.addWidget(divider())
         self.note = label("", "secondary")
         self.note.setWordWrap(True)
         actions = layout(None, True, gap=16)

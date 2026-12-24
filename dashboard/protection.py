@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from style import C, SEVERITY_TONES, icon, set_mark, set_tone, ui_font
-from widgets import Cells, IconButton, Table, label, layout, local, stamp
+from widgets import Cells, IconButton, Table, divider, label, layout, local, panel, stamp
 
 
 def state(row, key):
@@ -126,7 +126,7 @@ class EndpointCells(Cells):
             painter.setPen(QColor(C["secondary"]))
             bottom = rect.adjusted(0, 19, 0, 0)
             if col == 0:
-                color = "success" if row["status"] == "online" else "muted"
+                color = "success" if row["status"] == "online" else "offline"
                 icon("dot", color, 9).paint(painter, bottom.x(), bottom.center().y() - 4, 9, 9)
                 bottom.adjust(13, 0, 0, 0)
             painter.drawText(bottom, align, note)
@@ -344,11 +344,13 @@ class Protection(QWidget):
     def __init__(self):
         super().__init__()
         self.selected = None
-        outer = layout(self, gap=20)
-        metrics = layout(None, True, gap=8)
+        outer = layout(self, gap=12)
+        metrics = panel(outer, True, (12, 11, 12, 11), 6)
         self.metrics = {}
         for name in ("Endpoints", "Current", "Stale", "Awaiting", "Needs review"):
             if self.metrics:
+                metrics.addStretch()
+                metrics.addWidget(divider(vertical=True))
                 metrics.addStretch()
             mark, value = label(), label("—", "section")
             mark.setToolTip(name)
@@ -356,9 +358,7 @@ class Protection(QWidget):
             metrics.addWidget(label(name, "secondary"))
             metrics.addWidget(value)
             self.metrics[name] = mark, value
-        outer.addLayout(metrics)
-
-        split = layout(None, True, gap=24)
+        split = layout(None, True, gap=14)
         outer.addLayout(split, 1)
         self.left = scroll_area()
         split.addWidget(self.left, 43)
@@ -368,8 +368,9 @@ class Protection(QWidget):
         left.addWidget(self.table)
         self.advice = QWidget()
         left.addWidget(self.advice)
-        self.notes = layout(self.advice, margins=(0, 22, 4, 4), gap=0)
-        heading = layout(None, True, (8, 0, 0, 5), 8)
+        self.notes = layout(self.advice, margins=(0, 14, 4, 4), gap=0)
+        self.notes.addWidget(divider())
+        heading = layout(None, True, (8, 10, 0, 5), 8)
         self.recommend = label("Findings", "section")
         self.count = label("", "small")
         heading.addWidget(self.recommend)
@@ -389,7 +390,7 @@ class Protection(QWidget):
         self.detail.setObjectName("assessment")
         right.addWidget(self.detail)
         right.addStretch()
-        body = layout(self.detail, margins=(16, 16, 16, 12), gap=0)
+        body = layout(self.detail, margins=(10, 12, 10, 8), gap=0)
         header = layout(None, True, (6, 0, 6, 0), 8)
         self.mark, self.host = label(), label("", "host")
         self.mark.setToolTip("Selected endpoint")
@@ -423,6 +424,7 @@ class Protection(QWidget):
         checks.addLayout(controls)
         self.components = [CheckRow(*check) for check in CHECKS]
         for item in self.components:
+            checks.addWidget(divider())
             checks.addWidget(item)
             item.toggle.toggled.connect(self.update_action)
         self.scroll.hide()
