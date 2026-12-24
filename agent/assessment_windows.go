@@ -25,13 +25,13 @@ type assessment struct {
 	Checks     map[string]check `json:"checks"`
 }
 
-func sendAssessments(server, token, hostname string) {
+func sendAssessments(uploads *uploader, hostname string) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
 		results := assess()
 		snapshot := assessment{hostname, time.Now().UTC(), results}
-		if err := post(server+"/assessments", token, snapshot); err != nil {
+		if err := uploads.send("/assessments", snapshot); err != nil {
 			log.Printf("assessment upload failed (%v), retrying with the next snapshot", err)
 		}
 		<-ticker.C

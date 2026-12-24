@@ -117,7 +117,7 @@ func hiveMetadata(fields map[string]string, command string) {
 	}
 }
 
-func sendEvents(server, token, hostname string, queue <-chan event) {
+func sendEvents(uploads *uploader, hostname string, queue <-chan event) {
 	batch := struct {
 		Hostname string  `json:"hostname"`
 		Events   []event `json:"events"`
@@ -139,7 +139,7 @@ func sendEvents(server, token, hostname string, queue <-chan event) {
 		}
 		timer.Stop()
 		for retry := 2 * time.Second; ; retry = min(2*retry, 30*time.Second) {
-			err := post(server+"/events", token, batch)
+			err := uploads.send("/events", batch)
 			if err == nil {
 				recordDelivery(batch.Events)
 				batches++

@@ -53,10 +53,14 @@ Backend tự động khởi động khi ứng dụng được cấu hình.
 
 ### Máy Windows cần giám sát
 
-1. Giải nén `LSA-Guard-Agent.zip`.
+1. Giải nén `VM-Agent.zip` (hoặc `LSA-Guard-Agent.zip`).
 2. Cấu hình địa chỉ Server, port và subnet trong `agent.json`.
 3. Chạy `Start Agent.cmd` với quyền đọc nhật ký sự kiện phù hợp.
-4. Nhập token xác thực tương ứng với Server.
+4. Nhập đúng giá trị **Settings → Authentication token** của Dashboard đang **Connected**. Chỉ nhập token, không thêm `Bearer`, dấu nháy hoặc khoảng trắng. Khi nhập, ký tự không hiện trên màn hình.
+
+Nếu gặp **HTTP 401**, Agent hỏi lại token ngay trong console. Để chủ động nhập lại, dừng Agent bằng Ctrl+C và chạy `& ".\Start Agent.cmd" --set-token` trong PowerShell tại thư mục đã giải nén. Agent chỉ lưu token vừa nhập bằng DPAPI sau khi đăng ký thành công (HTTP 204). Bản lưu gắn với tài khoản Windows và địa chỉ Server, không sao chép giữa các máy.
+
+Nếu đã đặt biến môi trường `LSA_TOKEN`, biến này có ưu tiên cao hơn DPAPI khi chạy bình thường. Hãy cập nhật hoặc bỏ biến cũ trước lần khởi động tiếp theo. Không đưa token vào `agent.json`, lệnh khởi chạy hoặc file ZIP.
 
 Cài đặt Sysmon và kiểm tra cấu hình tại `sysmon/lsa-guard.xml` để mở rộng khả năng thu thập sự kiện.
 

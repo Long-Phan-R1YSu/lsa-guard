@@ -23,7 +23,7 @@ func allowedSubnet(lab netip.Prefix) bool {
 	return false
 }
 
-func readConfig() (serverURL, token string) {
+func readConfig() (string, credential) {
 	var file struct {
 		Lab  string `json:"lab_cidr"`
 		IP   string `json:"server_ip"`
@@ -69,19 +69,9 @@ func readConfig() (serverURL, token string) {
 	if err != nil || n == 0 {
 		log.Fatal("LSA_PORT must be between 1 and 65535")
 	}
-	serverURL = "http://" + ip.String() + ":" + strconv.FormatUint(n, 10)
-	token = os.Getenv("LSA_TOKEN")
+	serverURL := "http://" + ip.String() + ":" + strconv.FormatUint(n, 10)
 	reset := len(os.Args) == 2 && os.Args[1] == "--set-token"
-	if token == "" || reset {
-		token, err = agentToken(serverURL, reset)
-		if err != nil {
-			log.Fatal(err)
-		}
-	}
-	if !validToken(token) {
-		log.Fatal("LSA_TOKEN must contain visible ASCII characters without spaces")
-	}
-	return serverURL, token
+	return serverURL, loadCredential(serverURL, reset)
 }
 
 func validToken(token string) bool {

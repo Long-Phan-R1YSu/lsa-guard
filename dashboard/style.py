@@ -159,6 +159,8 @@ def apply_theme(theme):
         canvas=C["surface"] if theme == "Light" else C["bg"],
         band=C["bg"] if theme == "Light" else C["surface"],
         on_accent=C["surface"] if theme == "Light" else C["bg"],
+        selection_bg=C["accent"] if theme == "Light" else "#82AAE8",
+        selection_text=C["surface"] if theme == "Light" else "#10141C",
         active=tint(C["accent"], C["surface"], 15).name(),
         hover=tint(C["text"], C["elevated"], 5).name(),
         edge=tint(C["secondary"], C["border"], 28).name(),
@@ -206,6 +208,7 @@ def apply_theme(theme):
     #error, QLabel[tone="critical"] { color: %(critical)s; }
     QPushButton, QLineEdit, QComboBox, QDateEdit { background: %(elevated)s; border-radius: %(control_radius)dpx;
         border: 1px solid %(border)s; min-height: 30px; padding: 0 10px; }
+    QLineEdit, QTextEdit, QDateEdit { selection-background-color: %(selection_bg)s; selection-color: %(selection_text)s; }
     QPushButton { font-weight: 500; }
     QPushButton:hover, QComboBox:hover, QDateEdit:hover { background: %(hover)s; border-color: %(edge)s; }
     QLineEdit:hover { border-color: %(edge)s; }

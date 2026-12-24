@@ -1,4 +1,4 @@
-"""Build two portable ZIPs from an explicit release manifest."""
+"""Build portable ZIPs from an explicit release manifest."""
 import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -21,13 +21,16 @@ template = json.loads((root / "agent/agent.json").read_text(encoding="utf-8"))
 if set(template) != {"server_ip", "lab_cidr", "port"}:
     raise SystemExit("Unexpected keys in agent template")
 
-for name, full in (("LSA-Guard-Phase08.zip", True), ("LSA-Guard-Agent.zip", False)):
+for name, prefix in (
+    ("LSA-Guard-Phase08.zip", "LSA Guard/VM Agent"),
+    ("LSA-Guard-Agent.zip", "VM Agent"),
+    ("VM-Agent.zip", "VM-Agent"),
+):
     path = dist / name
     with ZipFile(path, "w", ZIP_DEFLATED, compresslevel=9) as archive:
-        if full:
+        if name == "LSA-Guard-Phase08.zip":
             for item in host:
                 archive.write(root / item, f"LSA Guard/{item}")
-        prefix = "LSA Guard/VM Agent" if full else "VM Agent"
         for item in agent:
             archive.write(root / item, f"{prefix}/{Path(item).name}")
     with ZipFile(path) as archive:

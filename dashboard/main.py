@@ -8,7 +8,10 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QLockFile, QUrl
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
-from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget
+from PySide6.QtWidgets import (
+    QApplication, QBoxLayout, QDateEdit, QFrame, QLineEdit, QMainWindow, QMessageBox,
+    QPushButton, QStackedWidget, QTextEdit, QWidget,
+)
 
 import connection
 from backend import Backend, ROOT
@@ -43,6 +46,7 @@ class Dashboard(QMainWindow):
         apply_theme(theme)
         self.theme = theme
         self.setWindowTitle("LSA Guard")
+        QApplication.instance().installEventFilter(self)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         logo = QIcon(APP_ICON)
         self.setWindowIcon(logo if not logo.isNull() else icon("brand", size=40))
@@ -191,6 +195,23 @@ class Dashboard(QMainWindow):
             user32 = ctypes.windll.user32
             style = user32.GetWindowLongW(hwnd, -16)
             user32.SetWindowLongW(hwnd, -16, style | 0x000F0000)  # WS_THICKFRAME, SYSMENU, MIN/MAXBOX
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+            # Labels and empty areas don't take focus. An editor can also pass a click
+            # up to its parent, so check the click position before clearing focus.
+            editor = QApplication.focusWidget()
+            if (isinstance(editor, (QLineEdit, QDateEdit, QTextEdit)) and editor.window() == obj.window()
+                    and not editor.rect().contains(editor.mapFromGlobal(event.globalPosition().toPoint()))):
+                editor.clearFocus()
+        elif event.type() == QEvent.Type.FocusOut and isinstance(obj, QTextEdit):
+            # Unlike line edits, text views retain their selection after losing focus.
+            if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+                cursor = obj.textCursor()
+                if cursor.hasSelection():
+                    cursor.clearSelection()
+                    obj.setTextCursor(cursor)
+        return super().eventFilter(obj, event)
 
     def nativeEvent(self, event_type, message):
         if event_type == b"windows_generic_MSG":

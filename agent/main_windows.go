@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -17,8 +20,8 @@ import (
 const heartbeatInterval = 30 * time.Second
 
 type report struct {
-	Hostname string `json:"hostname"`
-	OS       string `json:"os,omitempty"`
+	Hostname string   `json:"hostname"`
+	OS       string   `json:"os,omitempty"`
 	Metrics  *metrics `json:"metrics,omitempty"`
 }
 
@@ -59,6 +62,10 @@ func post(url, token string, data any) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
+		// A malformed HTTP response can include reflected request data.
+		if strings.Contains(err.Error(), token) {
+			return errors.New("HTTP request failed")
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -68,8 +75,52 @@ func post(url, token string, data any) error {
 	return nil
 }
 
+const unauthorized = responseError(http.StatusUnauthorized)
+
+// Only the main loop prompts. Each successful registration publishes a new
+// session, so a late 401 from an old upload cannot invalidate its replacement.
+type session struct {
+	token    string
+	rejected chan struct{}
+}
+
+type uploader struct {
+	server string
+	active atomic.Pointer[session]
+}
+
+func (u *uploader) send(path string, data any) error {
+	s := u.active.Load()
+	if s == nil {
+		return errors.New("waiting for registration")
+	}
+	err := post(u.server+path, s.token, data)
+	if err == unauthorized && u.active.CompareAndSwap(s, nil) {
+		close(s.rejected)
+	}
+	return err
+}
+
+func (c *credential) register(server string, data report) error {
+	if err := post(server+"/register", c.value, data); err != nil {
+		return err
+	}
+	if c.entered {
+		if err := saveToken(server, c.value); err != nil {
+			log.Print("Cannot save the token with Windows DPAPI; using it for this run only.")
+		} else {
+			log.Print("Token saved with Windows DPAPI for this account and server.")
+		}
+		c.entered = false
+	}
+	return nil
+}
+
 func main() {
-	server, token := readConfig()
+	server, cred := readConfig()
+	if cred.value == "" {
+		cred = enterCredential(server)
+	}
 	hostname, err := os.Hostname()
 	if err != nil || hostname == "" {
 		log.Fatal("could not read Windows hostname")
@@ -78,25 +129,40 @@ func main() {
 	heartbeat := report{Hostname: hostname}
 	monitor := sampler{cpu: readCPU()}
 	queue := subscribeEvents()
+	uploads := &uploader{server: server}
 	var sender sync.Once
 	retry := 2 * time.Second
 	for {
-		err = post(server+"/register", token, registration)
+		err = cred.register(server, registration)
 		if err == nil {
 			log.Printf("registered %s with %s", hostname, server)
+			s := &session{token: cred.value, rejected: make(chan struct{})}
+			uploads.active.Store(s)
 			sender.Do(func() {
-				go sendEvents(server, token, hostname, queue)
-				go sendAssessments(server, token, hostname)
+				go sendEvents(uploads, hostname, queue)
+				go sendAssessments(uploads, hostname)
 			})
 			retry = 2 * time.Second
 			for err == nil {
-				time.Sleep(heartbeatInterval)
+				select {
+				case <-s.rejected:
+					err = unauthorized
+					continue
+				case <-time.After(heartbeatInterval):
+				}
 				heartbeat.Metrics = monitor.sample(len(queue))
-				err = post(server+"/heartbeat", token, heartbeat)
+				err = post(server+"/heartbeat", s.token, heartbeat)
 				if err == nil {
 					monitor.acknowledge(heartbeat.Metrics)
 				}
 			}
+		}
+		if err == unauthorized {
+			uploads.active.Store(nil)
+			log.Print("HTTP 401: token rejected. Check Dashboard > Settings > Authentication token.")
+			cred = enterCredential(server)
+			retry = 2 * time.Second
+			continue
 		}
 		log.Printf("%v; retrying registration in %s", err, retry)
 		time.Sleep(retry)
